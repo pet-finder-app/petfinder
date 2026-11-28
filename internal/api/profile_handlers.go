@@ -106,16 +106,16 @@ func (s *Server) verificationHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.pool.Query(r.Context(), `SELECT id::text,evidence,status,reason,submitted_by::text,reviewed_by::text,created_at,reviewed_at FROM verification_submissions WHERE user_id=$1 OR organization_id=$2 ORDER BY created_at DESC,id`, user, org)
+	rows, err := s.pool.Query(r.Context(), `SELECT v.id::text,v.evidence,v.status,v.reason,v.submitted_by::text,v.reviewed_by::text,v.created_at,v.reviewed_at,`+verificationHistoryDocuments+` FROM verification_submissions v WHERE v.user_id=$1 OR v.organization_id=$2 ORDER BY v.created_at DESC,v.id`, user, org)
 	if err != nil {
 		handleDBError(w, err)
 		return
 	}
 	defer rows.Close()
-	items := []verificationRecord{}
+	items := []verificationHistoryItem{}
 	for rows.Next() {
-		var v verificationRecord
-		if err = rows.Scan(&v.ID, &v.Evidence, &v.Status, &v.Reason, &v.SubmittedBy, &v.ReviewedBy, &v.CreatedAt, &v.ReviewedAt); err != nil {
+		var v verificationHistoryItem
+		if err = rows.Scan(&v.ID, &v.Evidence, &v.Status, &v.Reason, &v.SubmittedBy, &v.ReviewedBy, &v.CreatedAt, &v.ReviewedAt, &v.Documents); err != nil {
 			handleDBError(w, err)
 			return
 		}
@@ -233,10 +233,22 @@ func (s *Server) reviewVerification(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, v)
 }
 
-const verificationReviewProjection = `jsonb_build_object('verification',jsonb_build_object('id',v.id,'evidence',v.evidence,'status',v.status,'reason',v.reason,'submitted_by',v.submitted_by,'reviewed_by',v.reviewed_by,'created_at',v.created_at,'reviewed_at',v.reviewed_at),'user_id',v.user_id,'organization_id',v.organization_id,` +
+var verificationReviewProjection = `jsonb_build_object('verification',jsonb_build_object('id',v.id,'evidence',v.evidence,'status',v.status,'reason',v.reason,'submitted_by',v.submitted_by,'reviewed_by',v.reviewed_by,'created_at',v.created_at,'reviewed_at',v.reviewed_at),'user_id',v.user_id,'organization_id',v.organization_id,` +
 	`'display_name',COALESCE((SELECT o.display_name FROM organizations o WHERE o.id=v.organization_id),(SELECT u.display_name FROM users u WHERE u.id=v.user_id),''),` +
-	`'documents',COALESCE((SELECT jsonb_agg(jsonb_build_object('url',d.url,'filename',m.filename,'content_type',m.content_type,'byte_size',m.byte_size) ORDER BY d.ord) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.evidence->'documents')='array' THEN v.evidence->'documents' ELSE '[]'::jsonb END) WITH ORDINALITY d(url,ord) LEFT JOIN media_uploads m ON m.uploaded_at IS NOT NULL AND m.id=substring(d.url FROM '/v1/media/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')::uuid),'[]'::jsonb),` +
+	`'documents',` + verificationDocumentsProjection("") + `,` +
 	`'profile',v.target_snapshot)`
+
+// verificationDocumentsProjection lists the evidence URLs of submission v in
+// order with the details of the Go media files they point to. ownerCondition
+// further restricts which uploads may disclose their details.
+func verificationDocumentsProjection(ownerCondition string) string {
+	return `COALESCE((SELECT jsonb_agg(jsonb_build_object('url',d.url,'filename',m.filename,'content_type',m.content_type,'byte_size',m.byte_size) ORDER BY d.ord) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.evidence->'documents')='array' THEN v.evidence->'documents' ELSE '[]'::jsonb END) WITH ORDINALITY d(url,ord) LEFT JOIN media_uploads m ON m.uploaded_at IS NOT NULL` + ownerCondition + ` AND m.id=substring(d.url FROM '/v1/media/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')::uuid),'[]'::jsonb)`
+}
+
+// verificationHistoryDocuments discloses file details to applicants only for
+// uploads made by whoever submitted the evidence, so a pasted media URL never
+// reveals another person's file name.
+var verificationHistoryDocuments = verificationDocumentsProjection(" AND m.owner_id=v.submitted_by")
 
 func (s *Server) verificationRequirements(w http.ResponseWriter, r *http.Request) {
 	_, org, ok := s.verificationScope(w, r)

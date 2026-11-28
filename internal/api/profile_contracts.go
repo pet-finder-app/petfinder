@@ -60,8 +60,22 @@ type verificationRecord struct {
 	CreatedAt   time.Time            `json:"created_at"`
 	ReviewedAt  *time.Time           `json:"reviewed_at"`
 }
+
+// verificationHistoryItem is a verificationRecord with its document details;
+// Huma does not flatten embedded structs, so the fields are repeated.
+type verificationHistoryItem struct {
+	ID          string                 `json:"id" format:"uuid"`
+	Evidence    verificationEvidence   `json:"evidence"`
+	Status      string                 `json:"status"`
+	Reason      *string                `json:"reason"`
+	SubmittedBy string                 `json:"submitted_by" format:"uuid"`
+	ReviewedBy  *string                `json:"reviewed_by"`
+	CreatedAt   time.Time              `json:"created_at"`
+	ReviewedAt  *time.Time             `json:"reviewed_at"`
+	Documents   []verificationDocument `json:"documents" doc:"Evidence documents in submission order; file details are present only for uploads made by the submitter."`
+}
 type verificationHistory struct {
-	Items []verificationRecord `json:"items"`
+	Items []verificationHistoryItem `json:"items"`
 }
 
 type verificationRequirements struct {

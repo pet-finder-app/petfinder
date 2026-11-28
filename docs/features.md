@@ -49,6 +49,9 @@ legal-version acceptances.
   `GET /v1/organizations/{id}/verification-requirements`: server requirements.
 - `GET|POST /v1/me/verification` and
   `GET|POST /v1/organizations/{id}/verification-submissions`: evidence and history.
+  History items list `documents` in submission order with file name, content
+  type and byte size for Go uploads made by the submitter; other URLs carry
+  null file details.
 - `GET /v1/verifications`, `GET /v1/verifications/{id}`, and
   `POST /v1/verifications/{id}/decision`: administrator queue, captured identity
   snapshot and review decisions (`under_review`, `approved`, `rejected`). The queue

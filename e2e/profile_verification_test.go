@@ -100,3 +100,41 @@ func TestSuspendedOrganizationStaysSuspendedUntilReviewed(t *testing.T) {
 		t.Fatalf("status after approval = %q, want verified", current.VerificationStatus)
 	}
 }
+
+// Applicants see the file details of documents they uploaded themselves, but a
+// media URL belonging to someone else discloses nothing in their history.
+func TestVerificationHistoryDocumentDetails(t *testing.T) {
+	u, other := registerUser(t), registerUser(t)
+	own, foreign := uploadPNG(t, u, "document"), uploadPNG(t, other, "document")
+	documents := []string{own.URL, foreign.URL, "https://example.com/id.pdf"}
+	u.do("POST", "/v1/me/verification", map[string]any{"documents": documents}, 201, nil)
+	var history struct {
+		Items []struct {
+			Documents []struct {
+				URL         string  `json:"url"`
+				Filename    *string `json:"filename"`
+				ContentType *string `json:"content_type"`
+				ByteSize    *int64  `json:"byte_size"`
+			} `json:"documents"`
+		} `json:"items"`
+	}
+	u.do("GET", "/v1/me/verification", nil, 200, &history)
+	if len(history.Items) != 1 || len(history.Items[0].Documents) != len(documents) {
+		t.Fatalf("history does not list every document: %+v", history)
+	}
+	got := history.Items[0].Documents
+	for i, document := range got {
+		if document.URL != documents[i] {
+			t.Fatalf("document %d out of order: %s", i, document.URL)
+		}
+	}
+	if got[0].Filename == nil || *got[0].Filename != "image.png" || got[0].ContentType == nil || got[0].ByteSize == nil || *got[0].ByteSize == 0 {
+		t.Fatalf("own upload lacks its file details: %+v", got[0])
+	}
+	if got[1].Filename != nil || got[1].ByteSize != nil {
+		t.Fatalf("another person's upload disclosed its details: %+v", got[1])
+	}
+	if got[2].Filename != nil || got[2].ByteSize != nil {
+		t.Fatalf("external document reported file details: %+v", got[2])
+	}
+}
