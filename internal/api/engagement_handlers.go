@@ -2,25 +2,61 @@ package api
 
 import (
 	"net/http"
+	"reflect"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pet-finder-app/petfinder-api/internal/auth"
 	"github.com/pet-finder-app/petfinder-api/internal/database"
 )
 
+// organizationSummary identifies the organization a notification is about,
+// so clients can show its name and logo.
+type organizationSummary struct {
+	ID          string `json:"id" format:"uuid"`
+	DisplayName string `json:"display_name"`
+	Slug        string `json:"slug"`
+	// LogoURL is empty when the organization has no logo.
+	LogoURL string `json:"logo_url"`
+}
+
+// notificationOrganization is an organizationSummary documented as nullable;
+// Huma cannot mark a referenced schema nullable with a struct tag.
+type notificationOrganization organizationSummary
+
+func (notificationOrganization) Schema(r huma.Registry) *huma.Schema {
+	return &huma.Schema{AnyOf: []*huma.Schema{
+		r.Schema(reflect.TypeFor[organizationSummary](), true, ""),
+		{Type: "null"},
+	}}
+}
+
 type notificationResponse struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"`
+	Kind      string `json:"kind" doc:"application, post, appointment, surrender, donation, followup, followup_due or verification; more kinds may be added."`
 	SubjectID string `json:"subject_id"`
+	// Event is what happened, usually the subject's new status ("approved",
+	// "cancelled"), or "rescheduled", "due" and "published".
+	Event string `json:"event"`
+	// Title says what happened; Body adds who, which animal, when and any
+	// reviewer note. Both are written in Brazilian Portuguese.
+	Title string `json:"title"`
+	Body  string `json:"body"`
 	// ApplicationID is the adoption an appointment, follow-up or application
 	// notification belongs to, so clients can link to it.
 	ApplicationID *string `json:"application_id"`
 	// Audience says on which side of the case the recipient is: "requester"
-	// (adopter, donor, surrender requester) or "organization".
-	Audience  string     `json:"audience" enum:"requester,organization"`
-	CreatedAt time.Time  `json:"created_at"`
-	ReadAt    *time.Time `json:"read_at"`
+	// (adopter, donor, surrender requester, follower, personal verification)
+	// or "organization" (members acting for Organization).
+	Audience     string                    `json:"audience" enum:"requester,organization"`
+	Organization *notificationOrganization `json:"organization"`
+	CreatedAt    time.Time                 `json:"created_at"`
+	ReadAt       *time.Time                `json:"read_at"`
+}
+type notificationFilterQuery struct {
+	Audience       string `json:"audience,omitempty" enum:"requester,organization" doc:"Only notifications addressed to you personally (requester) or as an organization member (organization)."`
+	OrganizationID string `json:"organization_id,omitempty" format:"uuid" doc:"Only notifications about this organization."`
 }
 type readMessageRequest struct {
 	MessageID string `json:"message_id" format:"uuid"`
@@ -60,9 +96,9 @@ type organizationAnalytics struct {
 }
 
 func registerEngagementRoutes(s *Server, reg *routeRegistry) {
-	registerRoute[noBody, collectionResponse[notificationResponse]](reg, "GET", "/v1/notifications", "listNotifications", "List your notifications", "Notifications", 200, s.protected(s.listNotifications), bearerAuth(false), queryParameters[paginationQuery])
-	registerRoute[noBody, countResponse](reg, "GET", "/v1/notifications/unread", "notificationUnreadCount", "Count your unread notifications", "Notifications", 200, s.protected(s.notificationUnread), bearerAuth(false))
-	registerRoute[noBody, noBody](reg, "PUT", "/v1/notifications/read", "readAllNotifications", "Mark your notifications read", "Notifications", 204, s.protected(s.readNotifications), bearerAuth(false))
+	registerRoute[noBody, collectionResponse[notificationResponse]](reg, "GET", "/v1/notifications", "listNotifications", "List your notifications", "Notifications", 200, s.protected(s.listNotifications), bearerAuth(false), queryParameters[paginationQuery], queryParameters[notificationFilterQuery])
+	registerRoute[noBody, countResponse](reg, "GET", "/v1/notifications/unread", "notificationUnreadCount", "Count your unread notifications", "Notifications", 200, s.protected(s.notificationUnread), bearerAuth(false), queryParameters[notificationFilterQuery])
+	registerRoute[noBody, noBody](reg, "PUT", "/v1/notifications/read", "readAllNotifications", "Mark your notifications read", "Notifications", 204, s.protected(s.readNotifications), bearerAuth(false), queryParameters[notificationFilterQuery])
 	registerRoute[noBody, noBody](reg, "PUT", "/v1/notifications/{notificationId}/read", "readNotification", "Mark a notification read", "Notifications", 204, s.protected(s.readNotifications), bearerAuth(false))
 	registerRoute[noBody, conversationReadState](reg, "GET", "/v1/conversations/{conversationId}/read-state", "getConversationReadState", "Read your message cursor and unread count", "Conversations", 200, s.protected(s.conversationReadState), bearerAuth(false))
 	registerRoute[readMessageRequest, conversationReadState](reg, "PUT", "/v1/conversations/{conversationId}/read-state", "markConversationRead", "Advance your message read cursor", "Conversations", 200, s.protected(s.markConversationRead), bearerAuth(false))
@@ -71,27 +107,54 @@ func registerEngagementRoutes(s *Server, reg *routeRegistry) {
 	registerRoute[noBody, interestResponse](reg, "GET", "/v1/animals/{animalId}/interest", "animalInterest", "Read animal interest counts and consenting people", "Analytics", 200, s.protected(s.animalInterest), bearerAuth(false), queryParameters[paginationQuery])
 	registerRoute[noBody, organizationAnalytics](reg, "GET", "/v1/organizations/{organizationId}/analytics", "organizationAnalytics", "Read organization totals and ninety daily aggregates", "Analytics", 200, s.protected(s.organizationAnalytics), bearerAuth(false))
 }
+
+// notificationFilter reads the optional audience and organization filters.
+// They only narrow the caller's own notifications, so no membership check is
+// needed.
+func notificationFilter(w http.ResponseWriter, r *http.Request) (string, pgtype.UUID, bool) {
+	query := r.URL.Query()
+	audience := query.Get("audience")
+	if audience != "" && audience != "requester" && audience != "organization" {
+		writeServiceError(w, ErrInvalid)
+		return "", pgtype.UUID{}, false
+	}
+	var org pgtype.UUID
+	if value := query.Get("organization_id"); value != "" {
+		var ok bool
+		if org, ok = pathUUIDValue(value); !ok {
+			writeServiceError(w, ErrInvalid)
+			return "", pgtype.UUID{}, false
+		}
+	}
+	return audience, org, true
+}
+
+// notificationFilterSQL matches notifications of user $1 against the audience
+// ($2, empty for any) and organization ($3, null for any) filters.
+const notificationFilterSQL = `n.user_id=$1 AND ($2='' OR n.audience=$2) AND ($3::uuid IS NULL OR n.organization_id=$3)`
+
 func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
+	audience, org, ok := notificationFilter(w, r)
+	if !ok {
+		return
+	}
 	if err := s.materializeDueFollowups(r); err != nil {
 		handleDBError(w, err)
 		return
 	}
 	actor, _ := subjectUUID(r)
 	offset, size, page := pagination(r)
-	rows, err := s.pool.Query(r.Context(), `SELECT n.id::text,n.kind,n.subject_id::text,ctx.application_id::text,
- CASE WHEN ctx.requester_id=n.user_id OR ctx.requester_id IS NULL THEN 'requester' ELSE 'organization' END,
+	rows, err := s.pool.Query(r.Context(), `SELECT n.id::text,n.kind,n.subject_id::text,n.event,n.audience,n.data,
+ (SELECT application_id::text FROM (
+  SELECT n.subject_id AS application_id WHERE n.kind='application'
+  UNION ALL SELECT ap.application_id FROM appointments ap WHERE n.kind='appointment' AND ap.id=n.subject_id
+  UNION ALL SELECT f.application_id FROM followup_tasks f WHERE n.kind IN ('followup','followup_due') AND f.id=n.subject_id
+ ) app LIMIT 1),
+ o.id::text,COALESCE(o.display_name,''),COALESCE(o.slug::text,''),COALESCE(o.public_profile->>'logo_url',''),
  n.created_at,n.read_at
 FROM notifications n
-LEFT JOIN LATERAL (
- SELECT a.id AS application_id,a.adopter_id AS requester_id FROM adoption_applications a WHERE n.kind='application' AND a.id=n.subject_id
- UNION ALL SELECT a.id,a.adopter_id FROM appointments ap JOIN adoption_applications a ON a.id=ap.application_id WHERE n.kind='appointment' AND ap.id=n.subject_id
- UNION ALL SELECT a.id,a.adopter_id FROM followup_tasks f JOIN adoption_applications a ON a.id=f.application_id WHERE n.kind IN ('followup','followup_due') AND f.id=n.subject_id
- UNION ALL SELECT NULL::uuid,d.donor_id FROM donations d WHERE n.kind='donation' AND d.id=n.subject_id
- UNION ALL SELECT NULL::uuid,s.requester_id FROM surrenders s WHERE n.kind='surrender' AND s.id=n.subject_id
- UNION ALL SELECT NULL::uuid,c.counterparty_user_id FROM conversations c WHERE n.kind='message' AND c.id=n.subject_id
- LIMIT 1
-) ctx ON true
-WHERE n.user_id=$1 ORDER BY n.created_at DESC,n.id LIMIT $2 OFFSET $3`, actor, size, offset)
+LEFT JOIN organizations o ON o.id=n.organization_id
+WHERE `+notificationFilterSQL+` ORDER BY n.created_at DESC,n.id LIMIT $4 OFFSET $5`, actor, audience, org, size, offset)
 	if err != nil {
 		handleDBError(w, err)
 		return
@@ -100,17 +163,25 @@ WHERE n.user_id=$1 ORDER BY n.created_at DESC,n.id LIMIT $2 OFFSET $3`, actor, s
 	items := []notificationResponse{}
 	for rows.Next() {
 		var v notificationResponse
-		if err = rows.Scan(&v.ID, &v.Kind, &v.SubjectID, &v.ApplicationID, &v.Audience, &v.CreatedAt, &v.ReadAt); err != nil {
+		var data notificationData
+		var orgID *string
+		var orgName, orgSlug, orgLogo string
+		if err = rows.Scan(&v.ID, &v.Kind, &v.SubjectID, &v.Event, &v.Audience, &data, &v.ApplicationID, &orgID, &orgName, &orgSlug, &orgLogo, &v.CreatedAt, &v.ReadAt); err != nil {
 			handleDBError(w, err)
 			return
 		}
+		if orgID != nil {
+			v.Organization = &notificationOrganization{ID: *orgID, DisplayName: orgName, Slug: orgSlug, LogoURL: orgLogo}
+		}
+		text := renderNotification(notificationContext{Kind: v.Kind, Event: v.Event, Audience: v.Audience, OrganizationName: orgName, Data: data})
+		v.Title, v.Body = text.Title, text.Body
 		items = append(items, v)
 	}
 	if err = rows.Err(); err != nil {
 		handleDBError(w, err)
 		return
 	}
-	total, ok := s.countRows(w, r, `SELECT count(*) FROM notifications WHERE user_id=$1`, actor)
+	total, ok := s.countRows(w, r, `SELECT count(*) FROM notifications n WHERE `+notificationFilterSQL, actor, audience, org)
 	if !ok {
 		return
 	}
@@ -118,13 +189,17 @@ WHERE n.user_id=$1 ORDER BY n.created_at DESC,n.id LIMIT $2 OFFSET $3`, actor, s
 	writeJSON(w, 200, collectionResponse[notificationResponse]{Items: items, Page: page})
 }
 func (s *Server) notificationUnread(w http.ResponseWriter, r *http.Request) {
+	audience, org, ok := notificationFilter(w, r)
+	if !ok {
+		return
+	}
 	if err := s.materializeDueFollowups(r); err != nil {
 		handleDBError(w, err)
 		return
 	}
 	actor, _ := subjectUUID(r)
 	var v countResponse
-	if err := s.pool.QueryRow(r.Context(), "SELECT count(*) FROM notifications WHERE user_id=$1 AND read_at IS NULL", actor).Scan(&v.Count); err != nil {
+	if err := s.pool.QueryRow(r.Context(), `SELECT count(*) FROM notifications n WHERE `+notificationFilterSQL+` AND n.read_at IS NULL`, actor, audience, org).Scan(&v.Count); err != nil {
 		handleDBError(w, err)
 		return
 	}
@@ -132,22 +207,30 @@ func (s *Server) notificationUnread(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) readNotifications(w http.ResponseWriter, r *http.Request) {
 	actor, _ := subjectUUID(r)
-	var id pgtype.UUID
 	if r.PathValue("notificationId") != "" {
-		var ok bool
-		id, ok = pathUUID(r, "notificationId")
+		id, ok := pathUUID(r, "notificationId")
 		if !ok {
 			invalidPath(w)
 			return
 		}
-	}
-	tag, err := s.pool.Exec(r.Context(), "UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2)", actor, id)
-	if err != nil {
-		handleDBError(w, err)
+		tag, err := s.pool.Exec(r.Context(), "UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE user_id=$1 AND id=$2", actor, id)
+		if err != nil {
+			handleDBError(w, err)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			writeServiceError(w, ErrNotFound)
+			return
+		}
+		w.WriteHeader(204)
 		return
 	}
-	if id.Valid && tag.RowsAffected() == 0 {
-		writeServiceError(w, ErrNotFound)
+	audience, org, ok := notificationFilter(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `UPDATE notifications n SET read_at=now() WHERE `+notificationFilterSQL+` AND n.read_at IS NULL`, actor, audience, org); err != nil {
+		handleDBError(w, err)
 		return
 	}
 	w.WriteHeader(204)
@@ -209,12 +292,6 @@ func (s *Server) markConversationRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = s.pool.Exec(r.Context(), `INSERT INTO conversation_reads(conversation_id,user_id,message_id,message_created_at) SELECT $1,$2,id,created_at FROM messages WHERE id=$3 AND conversation_id=$1 ON CONFLICT(conversation_id,user_id) DO UPDATE SET message_id=EXCLUDED.message_id,message_created_at=EXCLUDED.message_created_at,read_at=now() WHERE (EXCLUDED.message_created_at,EXCLUDED.message_id)>(conversation_reads.message_created_at,conversation_reads.message_id)`, v.ID, actor, id)
-	if err != nil {
-		handleDBError(w, err)
-		return
-	}
-	// Message notifications up to the read message are read as well.
-	_, err = s.pool.Exec(r.Context(), `UPDATE notifications SET read_at=now() WHERE user_id=$1 AND kind='message' AND subject_id=$2 AND read_at IS NULL AND created_at<=(SELECT created_at FROM messages WHERE id=$3)`, actor, v.ID, id)
 	if err != nil {
 		handleDBError(w, err)
 		return

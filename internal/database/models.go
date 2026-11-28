@@ -362,12 +362,16 @@ type Message struct {
 }
 
 type Notification struct {
-	ID        pgtype.UUID        `db:"id" json:"id"`
-	UserID    pgtype.UUID        `db:"user_id" json:"user_id"`
-	Kind      string             `db:"kind" json:"kind"`
-	SubjectID pgtype.UUID        `db:"subject_id" json:"subject_id"`
-	CreatedAt pgtype.Timestamptz `db:"created_at" json:"created_at"`
-	ReadAt    pgtype.Timestamptz `db:"read_at" json:"read_at"`
+	ID             pgtype.UUID        `db:"id" json:"id"`
+	UserID         pgtype.UUID        `db:"user_id" json:"user_id"`
+	Kind           string             `db:"kind" json:"kind"`
+	SubjectID      pgtype.UUID        `db:"subject_id" json:"subject_id"`
+	CreatedAt      pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	ReadAt         pgtype.Timestamptz `db:"read_at" json:"read_at"`
+	OrganizationID pgtype.UUID        `db:"organization_id" json:"organization_id"`
+	Audience       string             `db:"audience" json:"audience"`
+	Event          string             `db:"event" json:"event"`
+	Data           json.RawMessage    `db:"data" json:"data"`
 }
 
 type Organization struct {

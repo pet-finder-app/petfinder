@@ -96,9 +96,13 @@ legal-version acceptances.
 - `GET /v1/notifications`, `GET /v1/notifications/unread`,
   `PUT /v1/notifications/read`, `PUT /v1/notifications/{id}/read`:
   actual persisted events and actor-scoped read actions. Database triggers notify
-  participants about messages, applications, appointments, posts, donations,
-  verification decisions, follow-ups and surrender cases. Due follow-up reminders
-  are materialized idempotently when the recipient loads notifications/counts.
+  participants about applications, appointments, posts, donations, verification
+  decisions, follow-ups and surrender cases when their status (or appointment
+  time) actually changes; new messages do not notify, since conversations have
+  their own unread counts. Due follow-up reminders are materialized idempotently
+  when the recipient loads notifications/counts. The list, unread count and
+  mark-all-read accept `audience` (`requester` for personal notifications,
+  `organization` for those received as a member) and `organization_id`.
 - `GET|PUT /v1/conversations/{id}/read-state`: PUT takes `{message_id}` and advances
   the user's cursor without regression; listing messages never marks them read.
   `GET /v1/conversations/unread` returns accessible conversations and unread totals.
@@ -200,8 +204,12 @@ message cursors, and appointment/confirmation lookup remain supported.
   awaiting changes; `POST /v1/follow-ups/{id}/cancellation` `{reason}` for any
   open task. Status `cancelled` stores `cancellation_reason` (migration 11).
 - Notifications include `application_id` (application, appointment and
-  follow-up kinds) and `audience` (`requester` or `organization`). Advancing a
-  conversation read cursor marks its message notifications read.
+  follow-up kinds), `audience` (`requester` or `organization`), `event` (usually
+  the new status; also `rescheduled`, `due` and `published`), a pt-BR `title` and
+  `body`, and the `organization` involved (`id`, `display_name`, `slug`,
+  `logo_url`) or null. Triggers snapshot the names, amounts, dates and reviewer
+  notes the text mentions when the event happens (migration 12); anonymous
+  donors stay anonymous to the organization.
 
 ## Validation
 

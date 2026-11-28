@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -75,49 +76,101 @@ func TestDisplayNamesAndNotificationContext(t *testing.T) {
 		t.Fatalf("donation organization_name = %q", donation.OrganizationName)
 	}
 
-	var notifications struct {
-		Items []struct {
-			Kind          string  `json:"kind"`
-			SubjectID     string  `json:"subject_id"`
-			ApplicationID *string `json:"application_id"`
-			Audience      string  `json:"audience"`
-			ReadAt        *string `json:"read_at"`
-		} `json:"items"`
+	type notification struct {
+		Kind          string  `json:"kind"`
+		SubjectID     string  `json:"subject_id"`
+		Event         string  `json:"event"`
+		Title         string  `json:"title"`
+		Body          string  `json:"body"`
+		ApplicationID *string `json:"application_id"`
+		Audience      string  `json:"audience"`
+		Organization  *struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+			Slug        string `json:"slug"`
+		} `json:"organization"`
+		ReadAt *string `json:"read_at"`
 	}
+	var notifications struct {
+		Items []notification      `json:"items"`
+		Page  struct{ Total int } `json:"page"`
+	}
+	var adopter struct {
+		Name string `json:"name"`
+	}
+	s.adopter.do(http.MethodGet, "/v1/me", nil, http.StatusOK, &adopter)
 	s.owner.do(http.MethodGet, "/v1/notifications?page_size=100", nil, http.StatusOK, &notifications)
-	sawApplication, sawDonation := false, false
-	for _, n := range notifications.Items {
-		if n.Kind == "application" {
-			sawApplication = n.ApplicationID != nil && *n.ApplicationID == s.applicationID && n.Audience == "organization"
+	var application, donated *notification
+	for i, n := range notifications.Items {
+		if n.Kind == "application" && n.Event == "submitted" {
+			application = &notifications.Items[i]
 		}
 		if n.Kind == "donation" {
-			sawDonation = n.Audience == "organization"
+			donated = &notifications.Items[i]
 		}
 	}
-	if !sawApplication || !sawDonation {
-		t.Fatalf("organization notifications lack context: %+v", notifications.Items)
+	if application == nil || application.ApplicationID == nil || *application.ApplicationID != s.applicationID || application.Audience != "organization" {
+		t.Fatalf("organization application notification lacks context: %+v", notifications.Items)
+	}
+	if application.Title != "Novo pedido de adoção" || !strings.Contains(application.Body, adopter.Name) || !strings.Contains(application.Body, "Bolinha") {
+		t.Fatalf("application notification text = %q / %q", application.Title, application.Body)
+	}
+	if application.Organization == nil || application.Organization.ID != s.org.ID || application.Organization.DisplayName != s.org.Name || application.Organization.Slug == "" {
+		t.Fatalf("application notification lacks its organization: %+v", application.Organization)
+	}
+	if donated == nil || donated.Audience != "organization" || donated.Event != "reported" || !strings.Contains(donated.Body, "R$ 10,00") || !strings.Contains(donated.Body, adopter.Name) {
+		t.Fatalf("donation notification lacks context: %+v", donated)
 	}
 
-	var sent struct {
-		Message struct{ ID string } `json:"message"`
-	}
-	s.owner.do(http.MethodPost, "/v1/conversations/"+s.conversationID+"/messages", map[string]any{"body": "Olá! Vamos conversar."}, http.StatusCreated, &sent)
-	unreadMessages := func() int {
-		s.adopter.do(http.MethodGet, "/v1/notifications?page_size=100", nil, http.StatusOK, &notifications)
-		count := 0
-		for _, n := range notifications.Items {
-			if n.Kind == "message" && n.SubjectID == s.conversationID && n.ReadAt == nil {
-				count++
-			}
+	// The adopter's own side names the organization instead.
+	s.adopter.do(http.MethodGet, "/v1/notifications?page_size=100&audience=requester", nil, http.StatusOK, &notifications)
+	sawDonor := false
+	for _, n := range notifications.Items {
+		if n.Audience != "requester" {
+			t.Fatalf("audience filter returned %+v", n)
 		}
-		return count
+		if n.Kind == "donation" {
+			sawDonor = n.Title == "Doação registrada" && strings.Contains(n.Body, s.org.Name) && n.Organization != nil && n.Organization.ID == s.org.ID
+		}
 	}
-	if unreadMessages() == 0 {
-		t.Fatal("message notification missing")
+	if !sawDonor {
+		t.Fatalf("donor notification lacks context: %+v", notifications.Items)
 	}
-	s.adopter.do(http.MethodPut, "/v1/conversations/"+s.conversationID+"/read-state", map[string]any{"message_id": sent.Message.ID}, http.StatusOK, nil)
-	if got := unreadMessages(); got != 0 {
-		t.Fatalf("%d message notifications still unread after reading the conversation", got)
+
+	// Filters narrow lists, unread counts and mark-all-read alike.
+	other := createOrganization(t, s.owner, "Outra "+unique())
+	s.owner.do(http.MethodGet, "/v1/notifications?organization_id="+other.ID, nil, http.StatusOK, &notifications)
+	if notifications.Page.Total != 0 {
+		t.Fatalf("organization filter returned %d notifications of another organization", notifications.Page.Total)
+	}
+	s.owner.do(http.MethodGet, "/v1/notifications?audience=organization&organization_id="+s.org.ID, nil, http.StatusOK, &notifications)
+	if notifications.Page.Total == 0 {
+		t.Fatal("organization filter dropped the organization's notifications")
+	}
+	s.owner.do(http.MethodGet, "/v1/notifications?audience=someone", nil, http.StatusUnprocessableEntity, nil)
+	var count struct{ Count int }
+	s.adopter.do(http.MethodGet, "/v1/notifications/unread?audience=organization", nil, http.StatusOK, &count)
+	if count.Count != 0 {
+		t.Fatalf("adopter has %d unread organization notifications", count.Count)
+	}
+	s.owner.do(http.MethodPut, "/v1/notifications/read?organization_id="+other.ID, nil, http.StatusNoContent, nil)
+	s.owner.do(http.MethodGet, "/v1/notifications/unread?organization_id="+s.org.ID, nil, http.StatusOK, &count)
+	if count.Count == 0 {
+		t.Fatal("marking another organization read cleared this one")
+	}
+	s.owner.do(http.MethodPut, "/v1/notifications/read?organization_id="+s.org.ID, nil, http.StatusNoContent, nil)
+	s.owner.do(http.MethodGet, "/v1/notifications/unread?organization_id="+s.org.ID, nil, http.StatusOK, &count)
+	if count.Count != 0 {
+		t.Fatalf("%d organization notifications still unread", count.Count)
+	}
+
+	// Messages have their own unread counts and create no notifications.
+	s.owner.do(http.MethodPost, "/v1/conversations/"+s.conversationID+"/messages", map[string]any{"body": "Olá! Vamos conversar."}, http.StatusCreated, nil)
+	s.adopter.do(http.MethodGet, "/v1/notifications?page_size=100", nil, http.StatusOK, &notifications)
+	for _, n := range notifications.Items {
+		if n.Kind == "message" {
+			t.Fatalf("a message created a notification: %+v", n)
+		}
 	}
 }
 
