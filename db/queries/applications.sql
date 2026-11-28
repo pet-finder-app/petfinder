@@ -25,6 +25,7 @@ RETURNING *;
 SELECT aa.*, a.name AS animal_name, a.status AS animal_status,
        u.display_name AS adopter_name, u.email AS adopter_email,
        u.personal_verification_status AS adopter_verification_status,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS adopter_avatar_url,
        o.display_name AS organization_name
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
@@ -34,7 +35,16 @@ WHERE aa.id = sqlc.arg(id);
 
 -- name: ListOrganizationApplications :many
 SELECT aa.*, a.name AS animal_name, u.display_name AS adopter_name,
-       u.personal_verification_status AS adopter_verification_status
+       u.personal_verification_status AS adopter_verification_status,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS adopter_avatar_url,
+       COALESCE((
+           SELECT i.storage_key FROM animal_images i
+           WHERE i.animal_id = aa.animal_id
+             AND i.removed_at IS NULL
+             AND i.moderation_status = 'approved'
+           ORDER BY i.position, i.created_at, i.id
+           LIMIT 1
+       ), '')::text AS animal_photo_url
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
 JOIN users u ON u.id = aa.adopter_id
@@ -45,7 +55,15 @@ ORDER BY aa.created_at DESC, aa.id
 LIMIT sqlc.arg(page_size)::int OFFSET sqlc.arg(page_offset)::int;
 
 -- name: ListAdopterApplications :many
-SELECT aa.*, a.name AS animal_name, o.display_name AS organization_name
+SELECT aa.*, a.name AS animal_name, o.display_name AS organization_name,
+       COALESCE((
+           SELECT i.storage_key FROM animal_images i
+           WHERE i.animal_id = aa.animal_id
+             AND i.removed_at IS NULL
+             AND i.moderation_status = 'approved'
+           ORDER BY i.position, i.created_at, i.id
+           LIMIT 1
+       ), '')::text AS animal_photo_url
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
 JOIN organizations o ON o.id = aa.organization_id

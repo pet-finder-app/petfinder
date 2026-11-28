@@ -40,6 +40,7 @@ LIMIT sqlc.arg(page_size)::int OFFSET sqlc.arg(page_offset)::int;
 
 -- name: ListOrganizationConversations :many
 SELECT c.*, a.name AS animal_name, u.display_name AS counterparty_name,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS counterparty_avatar_url,
        latest.body AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id

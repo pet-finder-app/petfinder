@@ -379,6 +379,7 @@ func (q *Queries) ListMessagesBeforeCursor(ctx context.Context, arg ListMessages
 
 const listOrganizationConversations = `-- name: ListOrganizationConversations :many
 SELECT c.id, c.organization_id, c.kind, c.animal_id, c.application_id, c.counterparty_user_id, c.status, c.closed_by, c.closed_at, c.created_at, c.updated_at, a.name AS animal_name, u.display_name AS counterparty_name,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS counterparty_avatar_url,
        latest.body AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id
@@ -404,21 +405,22 @@ type ListOrganizationConversationsParams struct {
 }
 
 type ListOrganizationConversationsRow struct {
-	ID                 pgtype.UUID        `db:"id" json:"id"`
-	OrganizationID     pgtype.UUID        `db:"organization_id" json:"organization_id"`
-	Kind               string             `db:"kind" json:"kind"`
-	AnimalID           pgtype.UUID        `db:"animal_id" json:"animal_id"`
-	ApplicationID      pgtype.UUID        `db:"application_id" json:"application_id"`
-	CounterpartyUserID pgtype.UUID        `db:"counterparty_user_id" json:"counterparty_user_id"`
-	Status             string             `db:"status" json:"status"`
-	ClosedBy           pgtype.UUID        `db:"closed_by" json:"closed_by"`
-	ClosedAt           pgtype.Timestamptz `db:"closed_at" json:"closed_at"`
-	CreatedAt          pgtype.Timestamptz `db:"created_at" json:"created_at"`
-	UpdatedAt          pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
-	AnimalName         string             `db:"animal_name" json:"animal_name"`
-	CounterpartyName   string             `db:"counterparty_name" json:"counterparty_name"`
-	LastMessageBody    string             `db:"last_message_body" json:"last_message_body"`
-	LastMessageAt      pgtype.Timestamptz `db:"last_message_at" json:"last_message_at"`
+	ID                    pgtype.UUID        `db:"id" json:"id"`
+	OrganizationID        pgtype.UUID        `db:"organization_id" json:"organization_id"`
+	Kind                  string             `db:"kind" json:"kind"`
+	AnimalID              pgtype.UUID        `db:"animal_id" json:"animal_id"`
+	ApplicationID         pgtype.UUID        `db:"application_id" json:"application_id"`
+	CounterpartyUserID    pgtype.UUID        `db:"counterparty_user_id" json:"counterparty_user_id"`
+	Status                string             `db:"status" json:"status"`
+	ClosedBy              pgtype.UUID        `db:"closed_by" json:"closed_by"`
+	ClosedAt              pgtype.Timestamptz `db:"closed_at" json:"closed_at"`
+	CreatedAt             pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
+	AnimalName            string             `db:"animal_name" json:"animal_name"`
+	CounterpartyName      string             `db:"counterparty_name" json:"counterparty_name"`
+	CounterpartyAvatarUrl string             `db:"counterparty_avatar_url" json:"counterparty_avatar_url"`
+	LastMessageBody       string             `db:"last_message_body" json:"last_message_body"`
+	LastMessageAt         pgtype.Timestamptz `db:"last_message_at" json:"last_message_at"`
 }
 
 func (q *Queries) ListOrganizationConversations(ctx context.Context, arg ListOrganizationConversationsParams) ([]ListOrganizationConversationsRow, error) {
@@ -449,6 +451,7 @@ func (q *Queries) ListOrganizationConversations(ctx context.Context, arg ListOrg
 			&i.UpdatedAt,
 			&i.AnimalName,
 			&i.CounterpartyName,
+			&i.CounterpartyAvatarUrl,
 			&i.LastMessageBody,
 			&i.LastMessageAt,
 		); err != nil {

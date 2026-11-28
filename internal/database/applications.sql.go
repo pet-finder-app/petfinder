@@ -196,6 +196,7 @@ const getAdoptionApplicationByID = `-- name: GetAdoptionApplicationByID :one
 SELECT aa.id, aa.animal_id, aa.adopter_id, aa.organization_id, aa.status, aa.applicant_message, aa.decision_reason, aa.decided_by, aa.decided_at, aa.withdrawn_at, aa.completed_at, aa.created_at, aa.updated_at, a.name AS animal_name, a.status AS animal_status,
        u.display_name AS adopter_name, u.email AS adopter_email,
        u.personal_verification_status AS adopter_verification_status,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS adopter_avatar_url,
        o.display_name AS organization_name
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
@@ -223,6 +224,7 @@ type GetAdoptionApplicationByIDRow struct {
 	AdopterName               string             `db:"adopter_name" json:"adopter_name"`
 	AdopterEmail              string             `db:"adopter_email" json:"adopter_email"`
 	AdopterVerificationStatus string             `db:"adopter_verification_status" json:"adopter_verification_status"`
+	AdopterAvatarUrl          string             `db:"adopter_avatar_url" json:"adopter_avatar_url"`
 	OrganizationName          string             `db:"organization_name" json:"organization_name"`
 }
 
@@ -248,6 +250,7 @@ func (q *Queries) GetAdoptionApplicationByID(ctx context.Context, id pgtype.UUID
 		&i.AdopterName,
 		&i.AdopterEmail,
 		&i.AdopterVerificationStatus,
+		&i.AdopterAvatarUrl,
 		&i.OrganizationName,
 	)
 	return i, err
@@ -283,7 +286,15 @@ func (q *Queries) GetLatestApplicationScreening(ctx context.Context, application
 }
 
 const listAdopterApplications = `-- name: ListAdopterApplications :many
-SELECT aa.id, aa.animal_id, aa.adopter_id, aa.organization_id, aa.status, aa.applicant_message, aa.decision_reason, aa.decided_by, aa.decided_at, aa.withdrawn_at, aa.completed_at, aa.created_at, aa.updated_at, a.name AS animal_name, o.display_name AS organization_name
+SELECT aa.id, aa.animal_id, aa.adopter_id, aa.organization_id, aa.status, aa.applicant_message, aa.decision_reason, aa.decided_by, aa.decided_at, aa.withdrawn_at, aa.completed_at, aa.created_at, aa.updated_at, a.name AS animal_name, o.display_name AS organization_name,
+       COALESCE((
+           SELECT i.storage_key FROM animal_images i
+           WHERE i.animal_id = aa.animal_id
+             AND i.removed_at IS NULL
+             AND i.moderation_status = 'approved'
+           ORDER BY i.position, i.created_at, i.id
+           LIMIT 1
+       ), '')::text AS animal_photo_url
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
 JOIN organizations o ON o.id = aa.organization_id
@@ -316,6 +327,7 @@ type ListAdopterApplicationsRow struct {
 	UpdatedAt        pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
 	AnimalName       string             `db:"animal_name" json:"animal_name"`
 	OrganizationName string             `db:"organization_name" json:"organization_name"`
+	AnimalPhotoUrl   string             `db:"animal_photo_url" json:"animal_photo_url"`
 }
 
 func (q *Queries) ListAdopterApplications(ctx context.Context, arg ListAdopterApplicationsParams) ([]ListAdopterApplicationsRow, error) {
@@ -348,6 +360,7 @@ func (q *Queries) ListAdopterApplications(ctx context.Context, arg ListAdopterAp
 			&i.UpdatedAt,
 			&i.AnimalName,
 			&i.OrganizationName,
+			&i.AnimalPhotoUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -395,7 +408,16 @@ func (q *Queries) ListApplicationStatusHistory(ctx context.Context, applicationI
 
 const listOrganizationApplications = `-- name: ListOrganizationApplications :many
 SELECT aa.id, aa.animal_id, aa.adopter_id, aa.organization_id, aa.status, aa.applicant_message, aa.decision_reason, aa.decided_by, aa.decided_at, aa.withdrawn_at, aa.completed_at, aa.created_at, aa.updated_at, a.name AS animal_name, u.display_name AS adopter_name,
-       u.personal_verification_status AS adopter_verification_status
+       u.personal_verification_status AS adopter_verification_status,
+       COALESCE(u.personal_profile->>'avatar_url', '')::text AS adopter_avatar_url,
+       COALESCE((
+           SELECT i.storage_key FROM animal_images i
+           WHERE i.animal_id = aa.animal_id
+             AND i.removed_at IS NULL
+             AND i.moderation_status = 'approved'
+           ORDER BY i.position, i.created_at, i.id
+           LIMIT 1
+       ), '')::text AS animal_photo_url
 FROM adoption_applications aa
 JOIN animals a ON a.id = aa.animal_id
 JOIN users u ON u.id = aa.adopter_id
@@ -431,6 +453,8 @@ type ListOrganizationApplicationsRow struct {
 	AnimalName                string             `db:"animal_name" json:"animal_name"`
 	AdopterName               string             `db:"adopter_name" json:"adopter_name"`
 	AdopterVerificationStatus string             `db:"adopter_verification_status" json:"adopter_verification_status"`
+	AdopterAvatarUrl          string             `db:"adopter_avatar_url" json:"adopter_avatar_url"`
+	AnimalPhotoUrl            string             `db:"animal_photo_url" json:"animal_photo_url"`
 }
 
 func (q *Queries) ListOrganizationApplications(ctx context.Context, arg ListOrganizationApplicationsParams) ([]ListOrganizationApplicationsRow, error) {
@@ -465,6 +489,8 @@ func (q *Queries) ListOrganizationApplications(ctx context.Context, arg ListOrga
 			&i.AnimalName,
 			&i.AdopterName,
 			&i.AdopterVerificationStatus,
+			&i.AdopterAvatarUrl,
+			&i.AnimalPhotoUrl,
 		); err != nil {
 			return nil, err
 		}
