@@ -23,7 +23,7 @@ SELECT * FROM conversations WHERE id = sqlc.arg(id);
 
 -- name: ListUserConversations :many
 SELECT c.*, a.name AS animal_name, o.display_name AS organization_name,
-       latest.body AS last_message_body, latest.created_at AS last_message_at
+       COALESCE(latest.body, '')::text AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id
 JOIN organizations o ON o.id = c.organization_id
@@ -41,7 +41,7 @@ LIMIT sqlc.arg(page_size)::int OFFSET sqlc.arg(page_offset)::int;
 -- name: ListOrganizationConversations :many
 SELECT c.*, a.name AS animal_name, u.display_name AS counterparty_name,
        COALESCE(u.personal_profile->>'avatar_url', '')::text AS counterparty_avatar_url,
-       latest.body AS last_message_body, latest.created_at AS last_message_at
+       COALESCE(latest.body, '')::text AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id
 JOIN users u ON u.id = c.counterparty_user_id

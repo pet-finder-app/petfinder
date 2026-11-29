@@ -218,3 +218,27 @@ func TestSurrenderDisplayNames(t *testing.T) {
 		}
 	}
 }
+
+// A conversation is listed before anyone writes in it, with an empty preview.
+func TestConversationListsWithoutMessages(t *testing.T) {
+	s := newAdoptionSetup(t)
+	type conversations struct {
+		Items []struct {
+			ID              string  `json:"id"`
+			LastMessageBody string  `json:"last_message_body"`
+			LastMessageAt   *string `json:"last_message_at"`
+		} `json:"items"`
+	}
+	for name, list := range map[string]func(*conversations){
+		"organization": func(v *conversations) {
+			s.owner.do(http.MethodGet, "/v1/conversations?organization_id="+s.org.ID, nil, http.StatusOK, v)
+		},
+		"adopter": func(v *conversations) { s.adopter.do(http.MethodGet, "/v1/conversations", nil, http.StatusOK, v) },
+	} {
+		var v conversations
+		list(&v)
+		if len(v.Items) != 1 || v.Items[0].ID != s.conversationID || v.Items[0].LastMessageBody != "" || v.Items[0].LastMessageAt != nil {
+			t.Fatalf("%s conversations = %+v", name, v.Items)
+		}
+	}
+}

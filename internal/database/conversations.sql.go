@@ -380,7 +380,7 @@ func (q *Queries) ListMessagesBeforeCursor(ctx context.Context, arg ListMessages
 const listOrganizationConversations = `-- name: ListOrganizationConversations :many
 SELECT c.id, c.organization_id, c.kind, c.animal_id, c.application_id, c.counterparty_user_id, c.status, c.closed_by, c.closed_at, c.created_at, c.updated_at, a.name AS animal_name, u.display_name AS counterparty_name,
        COALESCE(u.personal_profile->>'avatar_url', '')::text AS counterparty_avatar_url,
-       latest.body AS last_message_body, latest.created_at AS last_message_at
+       COALESCE(latest.body, '')::text AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id
 JOIN users u ON u.id = c.counterparty_user_id
@@ -467,7 +467,7 @@ func (q *Queries) ListOrganizationConversations(ctx context.Context, arg ListOrg
 
 const listUserConversations = `-- name: ListUserConversations :many
 SELECT c.id, c.organization_id, c.kind, c.animal_id, c.application_id, c.counterparty_user_id, c.status, c.closed_by, c.closed_at, c.created_at, c.updated_at, a.name AS animal_name, o.display_name AS organization_name,
-       latest.body AS last_message_body, latest.created_at AS last_message_at
+       COALESCE(latest.body, '')::text AS last_message_body, latest.created_at AS last_message_at
 FROM conversations c
 JOIN animals a ON a.id = c.animal_id
 JOIN organizations o ON o.id = c.organization_id
