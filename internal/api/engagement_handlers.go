@@ -21,15 +21,86 @@ type organizationSummary struct {
 	LogoURL string `json:"logo_url"`
 }
 
-// notificationOrganization is an organizationSummary documented as nullable;
-// Huma cannot mark a referenced schema nullable with a struct tag.
-type notificationOrganization organizationSummary
+// animalSummary identifies the animal a notification is about, so clients can
+// show its photo and link to it.
+type animalSummary struct {
+	ID      string `json:"id" format:"uuid"`
+	Name    string `json:"name"`
+	Species string `json:"species" enum:"dog,cat,other"`
+	// PhotoURL is the first approved photo, or empty when there is none.
+	PhotoURL string `json:"photo_url"`
+}
+
+// personSummary identifies the person who started a case: the adopter, the
+// surrender requester or a donor who did not give anonymously.
+type personSummary struct {
+	ID   string `json:"id" format:"uuid"`
+	Name string `json:"name"`
+	// AvatarURL is empty when the person has no avatar.
+	AvatarURL string `json:"avatar_url"`
+}
+
+// Huma cannot mark a referenced schema nullable with a struct tag, so these
+// named copies document themselves as anyOf [schema, null].
+type (
+	notificationOrganization organizationSummary
+	notificationAnimal       animalSummary
+	notificationPerson       personSummary
+)
+
+func nullableSchema[T any](r huma.Registry) *huma.Schema {
+	return &huma.Schema{AnyOf: []*huma.Schema{r.Schema(reflect.TypeFor[T](), true, ""), {Type: "null"}}}
+}
 
 func (notificationOrganization) Schema(r huma.Registry) *huma.Schema {
-	return &huma.Schema{AnyOf: []*huma.Schema{
-		r.Schema(reflect.TypeFor[organizationSummary](), true, ""),
-		{Type: "null"},
-	}}
+	return nullableSchema[organizationSummary](r)
+}
+func (notificationAnimal) Schema(r huma.Registry) *huma.Schema {
+	return nullableSchema[animalSummary](r)
+}
+func (notificationPerson) Schema(r huma.Registry) *huma.Schema {
+	return nullableSchema[personSummary](r)
+}
+
+// notificationDetails is the structured context a notification's text is
+// written from; fields that do not apply to its kind are null.
+type notificationDetails struct {
+	// PreviousStatus is the subject's status before an application or
+	// surrender changed.
+	PreviousStatus *string `json:"previous_status"`
+	// Reason is the reviewer's note, rejection or cancellation reason.
+	Reason          *string    `json:"reason"`
+	AmountCents     *int64     `json:"amount_cents"`
+	AppointmentKind *string    `json:"appointment_kind"`
+	StartsAt        *time.Time `json:"starts_at"`
+	// PreviousStartsAt is the earlier time of a rescheduled appointment.
+	PreviousStartsAt *time.Time `json:"previous_starts_at"`
+	// Timezone is the IANA zone an appointment's time is shown in.
+	Timezone      *string    `json:"timezone"`
+	LocationName  *string    `json:"location_name"`
+	DueAt         *time.Time `json:"due_at"`
+	SurrenderKind *string    `json:"surrender_kind"`
+	// Excerpt is the start of a new post.
+	Excerpt *string `json:"excerpt"`
+	// VerificationTarget says whether a verification is "personal" or for an
+	// "organization".
+	VerificationTarget *string `json:"verification_target"`
+}
+
+func optionalText(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func (d notificationData) details() notificationDetails {
+	return notificationDetails{
+		PreviousStatus: d.PreviousStatus, Reason: d.Reason, AmountCents: d.AmountCents,
+		AppointmentKind: optionalText(d.AppointmentKind), StartsAt: d.StartsAt, PreviousStartsAt: d.PreviousStartsAt,
+		Timezone: optionalText(d.Timezone), LocationName: optionalText(d.LocationName), DueAt: d.DueAt,
+		SurrenderKind: optionalText(d.SurrenderKind), Excerpt: optionalText(d.Excerpt), VerificationTarget: optionalText(d.Target),
+	}
 }
 
 type notificationResponse struct {
@@ -51,8 +122,16 @@ type notificationResponse struct {
 	// or "organization" (members acting for Organization).
 	Audience     string                    `json:"audience" enum:"requester,organization"`
 	Organization *notificationOrganization `json:"organization"`
-	CreatedAt    time.Time                 `json:"created_at"`
-	ReadAt       *time.Time                `json:"read_at"`
+	// Animal is the animal an application, appointment, follow-up or
+	// surrender is about; null for other kinds and for a surrender of an
+	// animal that is not listed yet.
+	Animal *notificationAnimal `json:"animal"`
+	// Person started the case; null for posts, verifications and anonymous
+	// donations.
+	Person    *notificationPerson `json:"person"`
+	Details   notificationDetails `json:"details"`
+	CreatedAt time.Time           `json:"created_at"`
+	ReadAt    *time.Time          `json:"read_at"`
 }
 type notificationFilterQuery struct {
 	Audience       string `json:"audience,omitempty" enum:"requester,organization" doc:"Only notifications addressed to you personally (requester) or as an organization member (organization)."`
@@ -151,9 +230,15 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
   UNION ALL SELECT f.application_id FROM followup_tasks f WHERE n.kind IN ('followup','followup_due') AND f.id=n.subject_id
  ) app LIMIT 1),
  o.id::text,COALESCE(o.display_name,''),COALESCE(o.slug::text,''),COALESCE(o.public_profile->>'logo_url',''),
+ an.id::text,COALESCE(an.name,''),COALESCE(an.species,''),COALESCE((
+  SELECT i.storage_key FROM animal_images i WHERE i.animal_id=an.id AND i.removed_at IS NULL AND i.moderation_status='approved'
+  ORDER BY i.position,i.created_at,i.id LIMIT 1),''),
+ u.id::text,COALESCE(u.display_name,''),COALESCE(u.personal_profile->>'avatar_url',''),
  n.created_at,n.read_at
 FROM notifications n
 LEFT JOIN organizations o ON o.id=n.organization_id
+LEFT JOIN animals an ON an.id=n.animal_id
+LEFT JOIN users u ON u.id=n.person_id
 WHERE `+notificationFilterSQL+` ORDER BY n.created_at DESC,n.id LIMIT $4 OFFSET $5`, actor, audience, org, size, offset)
 	if err != nil {
 		handleDBError(w, err)
@@ -166,13 +251,26 @@ WHERE `+notificationFilterSQL+` ORDER BY n.created_at DESC,n.id LIMIT $4 OFFSET 
 		var data notificationData
 		var orgID *string
 		var orgName, orgSlug, orgLogo string
-		if err = rows.Scan(&v.ID, &v.Kind, &v.SubjectID, &v.Event, &v.Audience, &data, &v.ApplicationID, &orgID, &orgName, &orgSlug, &orgLogo, &v.CreatedAt, &v.ReadAt); err != nil {
+		var animalID, personID *string
+		var animal animalSummary
+		var person personSummary
+		if err = rows.Scan(&v.ID, &v.Kind, &v.SubjectID, &v.Event, &v.Audience, &data, &v.ApplicationID, &orgID, &orgName, &orgSlug, &orgLogo,
+			&animalID, &animal.Name, &animal.Species, &animal.PhotoURL, &personID, &person.Name, &person.AvatarURL, &v.CreatedAt, &v.ReadAt); err != nil {
 			handleDBError(w, err)
 			return
 		}
 		if orgID != nil {
 			v.Organization = &notificationOrganization{ID: *orgID, DisplayName: orgName, Slug: orgSlug, LogoURL: orgLogo}
 		}
+		if animalID != nil {
+			animal.ID = *animalID
+			v.Animal = (*notificationAnimal)(&animal)
+		}
+		if personID != nil {
+			person.ID = *personID
+			v.Person = (*notificationPerson)(&person)
+		}
+		v.Details = data.details()
 		text := renderNotification(notificationContext{Kind: v.Kind, Event: v.Event, Audience: v.Audience, OrganizationName: orgName, Data: data})
 		v.Title, v.Body = text.Title, text.Body
 		items = append(items, v)

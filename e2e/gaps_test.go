@@ -89,6 +89,19 @@ func TestDisplayNamesAndNotificationContext(t *testing.T) {
 			DisplayName string `json:"display_name"`
 			Slug        string `json:"slug"`
 		} `json:"organization"`
+		Animal *struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Species string `json:"species"`
+		} `json:"animal"`
+		Person *struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"person"`
+		Details struct {
+			AmountCents    *int64  `json:"amount_cents"`
+			PreviousStatus *string `json:"previous_status"`
+		} `json:"details"`
 		ReadAt *string `json:"read_at"`
 	}
 	var notifications struct {
@@ -96,6 +109,7 @@ func TestDisplayNamesAndNotificationContext(t *testing.T) {
 		Page  struct{ Total int } `json:"page"`
 	}
 	var adopter struct {
+		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
 	s.adopter.do(http.MethodGet, "/v1/me", nil, http.StatusOK, &adopter)
@@ -117,6 +131,15 @@ func TestDisplayNamesAndNotificationContext(t *testing.T) {
 	}
 	if application.Organization == nil || application.Organization.ID != s.org.ID || application.Organization.DisplayName != s.org.Name || application.Organization.Slug == "" {
 		t.Fatalf("application notification lacks its organization: %+v", application.Organization)
+	}
+	if application.Animal == nil || application.Animal.ID != s.animal.ID || application.Animal.Name != "Bolinha" || application.Animal.Species == "" {
+		t.Fatalf("application notification lacks its animal: %+v", application.Animal)
+	}
+	if application.Person == nil || application.Person.ID != adopter.ID || application.Person.Name != adopter.Name {
+		t.Fatalf("application notification lacks its adopter: %+v", application.Person)
+	}
+	if donated != nil && (donated.Animal != nil || donated.Person == nil || donated.Details.AmountCents == nil || *donated.Details.AmountCents != 1000) {
+		t.Fatalf("donation notification metadata = %+v", donated)
 	}
 	if donated == nil || donated.Audience != "organization" || donated.Event != "reported" || !strings.Contains(donated.Body, "R$ 10,00") || !strings.Contains(donated.Body, adopter.Name) {
 		t.Fatalf("donation notification lacks context: %+v", donated)

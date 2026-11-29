@@ -209,7 +209,15 @@ message cursors, and appointment/confirmation lookup remain supported.
   `body`, and the `organization` involved (`id`, `display_name`, `slug`,
   `logo_url`) or null. Triggers snapshot the names, amounts, dates and reviewer
   notes the text mentions when the event happens (migration 12); anonymous
-  donors stay anonymous to the organization.
+  donors stay anonymous to the organization. Each notification also carries
+  the `animal` it is about (`id`, `name`, `species`, first approved
+  `photo_url`; null for posts, donations, verifications and surrenders of
+  unlisted animals), the `person` who started the case (adopter, surrender
+  requester or non-anonymous donor: `id`, `name`, `avatar_url`) and structured
+  `details` (`previous_status`, `reason`, `amount_cents`, `appointment_kind`,
+  `starts_at`, `previous_starts_at`, `timezone`, `location_name`, `due_at`,
+  `surrender_kind`, `excerpt`, `verification_target`; null when not applicable)
+  (migration 13).
 
 ## Validation
 

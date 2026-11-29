@@ -17,6 +17,7 @@ func TestFormatBRL(t *testing.T) {
 func TestRenderNotification(t *testing.T) {
 	reason := "Faltou o comprovante de residência"
 	starts := time.Date(2026, 12, 5, 17, 30, 0, 0, time.UTC)
+	earlier := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	anonymous := (*string)(nil)
 	cents := int64(2500)
 	previous := "needs_information"
@@ -31,6 +32,8 @@ func TestRenderNotification(t *testing.T) {
 			"Pedido de adoção recusado", "Patas recusou seu pedido para adotar Rex. Motivo: " + reason},
 		{"rescheduled appointment in its timezone", notificationContext{Kind: "appointment", Event: "rescheduled", Audience: "requester", Data: notificationData{AnimalName: "Rex", AppointmentKind: "home_visit", StartsAt: &starts, Timezone: "America/Sao_Paulo", LocationName: "Sua casa"}},
 			"Agendamento remarcado", "Agendamento de visita domiciliar para a adoção de Rex remarcado para 05/12/2026 às 14:30, em Sua casa."},
+		{"rescheduled appointment with its previous time", notificationContext{Kind: "appointment", Event: "rescheduled", Audience: "requester", Data: notificationData{AnimalName: "Rex", AppointmentKind: "interview", StartsAt: &starts, PreviousStartsAt: &earlier, Timezone: "America/Sao_Paulo"}},
+			"Agendamento remarcado", "Agendamento de entrevista para a adoção de Rex remarcado de 04/12/2026 às 09:00 para 05/12/2026 às 14:30."},
 		{"anonymous donation for the organization", notificationContext{Kind: "donation", Event: "reported", Audience: "organization", Data: notificationData{AmountCents: &cents, DonorName: anonymous}},
 			"Nova doação informada", "Doação de R$ 25,00 informada por doador anônimo. Confirme o recebimento."},
 		{"resubmitted return", notificationContext{Kind: "surrender", Event: "submitted", Audience: "organization", Data: notificationData{SurrenderKind: "return", AnimalName: "Rex", RequesterName: "Ana", PreviousStatus: &previous}},

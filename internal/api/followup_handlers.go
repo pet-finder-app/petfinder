@@ -264,7 +264,7 @@ func (s *Server) reviewFollowup(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) materializeDueFollowups(r *http.Request) error {
 	actor, _ := subjectUUID(r)
-	_, err := s.pool.Exec(r.Context(), `INSERT INTO notifications(user_id,kind,subject_id,organization_id,audience,event,data) SELECT $1,'followup_due',f.id,f.organization_id,'requester','due',jsonb_build_object('animal_name',an.name,'due_at',f.due_at) FROM followup_tasks f JOIN adoption_applications a ON a.id=f.application_id JOIN animals an ON an.id=a.animal_id WHERE a.adopter_id=$1 AND f.due_at<=now() AND f.status IN ('scheduled','changes_requested') ON CONFLICT(user_id,subject_id) WHERE kind='followup_due' DO NOTHING`, actor)
+	_, err := s.pool.Exec(r.Context(), `INSERT INTO notifications(user_id,kind,subject_id,organization_id,audience,event,data,animal_id,person_id) SELECT $1,'followup_due',f.id,f.organization_id,'requester','due',jsonb_build_object('animal_name',an.name,'due_at',f.due_at),an.id,$1 FROM followup_tasks f JOIN adoption_applications a ON a.id=f.application_id JOIN animals an ON an.id=a.animal_id WHERE a.adopter_id=$1 AND f.due_at<=now() AND f.status IN ('scheduled','changes_requested') ON CONFLICT(user_id,subject_id) WHERE kind='followup_due' DO NOTHING`, actor)
 	return err
 }
 

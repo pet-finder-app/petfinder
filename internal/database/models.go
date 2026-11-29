@@ -372,6 +372,8 @@ type Notification struct {
 	Audience       string             `db:"audience" json:"audience"`
 	Event          string             `db:"event" json:"event"`
 	Data           json.RawMessage    `db:"data" json:"data"`
+	AnimalID       pgtype.UUID        `db:"animal_id" json:"animal_id"`
+	PersonID       pgtype.UUID        `db:"person_id" json:"person_id"`
 }
 
 type Organization struct {

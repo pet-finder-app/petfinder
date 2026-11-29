@@ -9,21 +9,22 @@ import (
 // notificationData is the snapshot database triggers store with each
 // notification; every field is optional so older rows still render.
 type notificationData struct {
-	AnimalName      string     `json:"animal_name"`
-	AdopterName     string     `json:"adopter_name"`
-	RequesterName   string     `json:"requester_name"`
-	DonorName       *string    `json:"donor_name"`
-	Reason          *string    `json:"reason"`
-	PreviousStatus  *string    `json:"previous_status"`
-	AmountCents     *int64     `json:"amount_cents"`
-	AppointmentKind string     `json:"appointment_kind"`
-	StartsAt        *time.Time `json:"starts_at"`
-	Timezone        string     `json:"timezone"`
-	LocationName    string     `json:"location_name"`
-	DueAt           *time.Time `json:"due_at"`
-	SurrenderKind   string     `json:"surrender_kind"`
-	Excerpt         string     `json:"excerpt"`
-	Target          string     `json:"target"`
+	AnimalName       string     `json:"animal_name"`
+	AdopterName      string     `json:"adopter_name"`
+	RequesterName    string     `json:"requester_name"`
+	DonorName        *string    `json:"donor_name"`
+	Reason           *string    `json:"reason"`
+	PreviousStatus   *string    `json:"previous_status"`
+	AmountCents      *int64     `json:"amount_cents"`
+	AppointmentKind  string     `json:"appointment_kind"`
+	StartsAt         *time.Time `json:"starts_at"`
+	PreviousStartsAt *time.Time `json:"previous_starts_at"`
+	Timezone         string     `json:"timezone"`
+	LocationName     string     `json:"location_name"`
+	DueAt            *time.Time `json:"due_at"`
+	SurrenderKind    string     `json:"surrender_kind"`
+	Excerpt          string     `json:"excerpt"`
+	Target           string     `json:"target"`
 }
 
 // notificationText is a notification's rendered title and body.
@@ -213,7 +214,11 @@ func renderAppointment(n notificationContext) notificationText {
 	case "scheduled":
 		return notificationText{"Agendamento confirmado", what + about + ": " + when + where + "."}
 	case "rescheduled":
-		return notificationText{"Agendamento remarcado", what + about + " remarcado para " + when + where + "."}
+		moved := " remarcado para "
+		if d.PreviousStartsAt != nil {
+			moved = " remarcado de " + formatMoment(d.PreviousStartsAt, d.Timezone) + " para "
+		}
+		return notificationText{"Agendamento remarcado", what + about + moved + when + where + "."}
 	case "completed":
 		return notificationText{"Agendamento concluído", what + about + " de " + when + " foi concluído."}
 	case "cancelled":
