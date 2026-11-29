@@ -2,7 +2,10 @@
 
 package e2e
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestProfileAndVerification(t *testing.T) {
 	u, stranger, admin := registerUser(t), registerUser(t), registerAdmin(t)
@@ -54,6 +57,23 @@ func TestProfileAndVerification(t *testing.T) {
 	if all == 0 || all != byStatus {
 		t.Fatalf("unfiltered queue lists %d submissions, statuses add up to %d", all, byStatus)
 	}
+	var sorted struct {
+		Items []struct {
+			Verification struct {
+				CreatedAt time.Time `json:"created_at"`
+			} `json:"verification"`
+		} `json:"items"`
+	}
+	for sort, newestFirst := range map[string]bool{"": true, "newest": true, "oldest": false} {
+		admin.do("GET", "/v1/verifications?page_size=100&sort="+sort, nil, 200, &sorted)
+		for i := 1; i < len(sorted.Items); i++ {
+			previous, current := sorted.Items[i-1].Verification.CreatedAt, sorted.Items[i].Verification.CreatedAt
+			if newestFirst && current.After(previous) || !newestFirst && current.Before(previous) {
+				t.Fatalf("sort=%q lists %s after %s", sort, current, previous)
+			}
+		}
+	}
+	admin.do("GET", "/v1/verifications?sort=random", nil, 422, nil)
 	u.do("GET", "/v1/me", nil, 200, &result)
 	if result.VerificationStatus != "verified" {
 		t.Fatal("verification did not update profile")

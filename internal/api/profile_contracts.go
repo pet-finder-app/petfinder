@@ -102,4 +102,5 @@ type verificationReviewItem struct {
 }
 type verificationStatusQuery struct {
 	Status string `json:"status,omitempty" enum:"submitted,under_review,approved,rejected" doc:"Omit to list every submission."`
+	Sort   string `json:"sort,omitempty" enum:"newest,oldest" default:"newest" doc:"Submission date order: newest first (the default) or oldest first."`
 }

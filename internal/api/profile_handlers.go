@@ -269,8 +269,17 @@ func (s *Server) verificationQueue(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrInvalid)
 		return
 	}
+	order := "created_at DESC,id DESC"
+	switch r.URL.Query().Get("sort") {
+	case "", "newest":
+	case "oldest":
+		order = "created_at,id"
+	default:
+		writeServiceError(w, ErrInvalid)
+		return
+	}
 	offset, size, page := pagination(r)
-	rows, err := s.pool.Query(r.Context(), `SELECT `+verificationReviewProjection+` FROM verification_submissions v WHERE ($1='' OR status=$1) ORDER BY created_at,id LIMIT $2 OFFSET $3`, status, size, offset)
+	rows, err := s.pool.Query(r.Context(), `SELECT `+verificationReviewProjection+` FROM verification_submissions v WHERE ($1='' OR status=$1) ORDER BY `+order+` LIMIT $2 OFFSET $3`, status, size, offset)
 	if err != nil {
 		handleDBError(w, err)
 		return
