@@ -199,3 +199,43 @@ func TestAnimalImageModeration(t *testing.T) {
 		t.Fatal("rejected image publicly visible")
 	}
 }
+
+// Withdrawing lets the adopter request the same animal again; a rejection or
+// an open request does not.
+func TestReapplyAfterWithdrawal(t *testing.T) {
+	s := newAdoptionSetup(t)
+	type detail struct {
+		ViewerApplication *struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"viewer_application"`
+	}
+	var animal detail
+	s.adopter.do("GET", "/v1/animals/"+s.animal.ID, nil, 200, &animal)
+	if animal.ViewerApplication == nil || animal.ViewerApplication.ID != s.applicationID || animal.ViewerApplication.Status != "submitted" {
+		t.Fatalf("viewer application = %+v", animal.ViewerApplication)
+	}
+	var stranger detail
+	registerUser(t).do("GET", "/v1/animals/"+s.animal.ID, nil, 200, &stranger)
+	if stranger.ViewerApplication != nil {
+		t.Fatalf("stranger sees an application: %+v", stranger.ViewerApplication)
+	}
+	apply := map[string]any{"animal_id": s.animal.ID, "introduction": "Mudei de ideia e quero tentar novamente."}
+	s.adopter.do("POST", "/v1/applications", apply, 409, nil)
+	s.adopter.do("POST", "/v1/applications/"+s.applicationID+"/withdrawal", map[string]any{"reason": "Vou me mudar"}, 200, nil)
+	var again struct {
+		Application    struct{ ID string } `json:"application"`
+		ConversationID string              `json:"conversation_id"`
+	}
+	s.adopter.do("POST", "/v1/applications", apply, 201, &again)
+	if again.Application.ID == s.applicationID || again.ConversationID == s.conversationID {
+		t.Fatalf("new request reused the withdrawn one: %+v", again)
+	}
+	s.adopter.do("GET", "/v1/animals/"+s.animal.ID, nil, 200, &animal)
+	if animal.ViewerApplication == nil || animal.ViewerApplication.ID != again.Application.ID {
+		t.Fatalf("viewer application after reapplying = %+v", animal.ViewerApplication)
+	}
+	s.adopter.do("POST", "/v1/applications", apply, 409, nil)
+	s.owner.do("POST", "/v1/applications/"+again.Application.ID+"/decision", map[string]any{"decision": "rejected", "reason": "Perfil incompatível"}, 200, nil)
+	s.adopter.do("POST", "/v1/applications", apply, 409, nil)
+}

@@ -2,12 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/pet-finder-app/petfinder-api/internal/auth"
 	"github.com/pet-finder-app/petfinder-api/internal/database"
 	"github.com/pet-finder-app/petfinder-api/internal/domain"
@@ -98,6 +99,12 @@ func (s *Server) createApplication(w http.ResponseWriter, r *http.Request) {
 	}
 	application, err := q.CreateAdoptionApplication(r.Context(), database.CreateAdoptionApplicationParams{AdopterID: actor, ApplicantMessage: request.Introduction, AnimalID: animalID})
 	if err != nil {
+		// Only a withdrawn request lets the same person apply again.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "adoption_applications_adopter_animal_uidx" {
+			writeProblem(w, http.StatusConflict, "Conflict", "you already have an adoption request for this animal; only a withdrawn request allows a new one", nil)
+			return
+		}
 		handleDBError(w, err)
 		return
 	}

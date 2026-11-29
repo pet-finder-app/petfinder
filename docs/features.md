@@ -74,6 +74,12 @@ legal-version acceptances.
   retained records and lifecycle history. Archived animals appear in inventories.
 - `GET /v1/animals/{id}/history`: lifecycle states and organization assignments,
   available to the owner and authorized current organization members/admins.
+- `POST /v1/applications`: one request per person and animal, except that a
+  withdrawn request allows a new one with its own conversation (migration 14).
+  Any other earlier request (open, rejected, cancelled or completed) returns 409.
+  `GET /v1/animals/{id}` returns the signed-in viewer's latest request for the
+  animal as `viewer_application` (`id`, `status`) or null, and the animal's
+  interest counts each applicant once.
 - `POST /v1/applications/{id}/cancellation`: `{reason}`; authorized organization
   management/admin cancellation with history, conversation closure, appointment
   cancellation, and release of the animal when its approved application ends.

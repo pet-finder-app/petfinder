@@ -1,13 +1,14 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/pet-finder-app/petfinder-api/internal/auth"
 	"github.com/pet-finder-app/petfinder-api/internal/database"
 	"github.com/pet-finder-app/petfinder-api/internal/domain"
@@ -211,7 +212,19 @@ func (s *Server) getAnimal(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, animalDetailResponse{Animal: animal, Images: images})
+	response := animalDetailResponse{Animal: animal, Images: images}
+	if actor, valid := subjectUUID(r); valid {
+		var mine viewerApplication
+		err = s.pool.QueryRow(r.Context(), `SELECT id::text,status FROM adoption_applications WHERE animal_id=$1 AND adopter_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, id, actor).Scan(&mine.ID, &mine.Status)
+		switch {
+		case err == nil:
+			response.ViewerApplication = &mine
+		case !errors.Is(err, pgx.ErrNoRows):
+			handleDBError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) animalWriteAllowed(r *http.Request, animal database.Animal, publish bool) bool {

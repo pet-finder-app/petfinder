@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/pet-finder-app/petfinder-api/internal/database"
 	"github.com/pet-finder-app/petfinder-api/internal/domain"
 )
@@ -271,6 +272,22 @@ type memberListResponse struct {
 type animalDetailResponse struct {
 	Animal database.Animal        `json:"animal"`
 	Images []database.AnimalImage `json:"images"`
+	// ViewerApplication is the signed-in viewer's latest adoption request for
+	// this animal, or null. Only a withdrawn one allows requesting again.
+	ViewerApplication *viewerApplication `json:"viewer_application"`
+}
+
+// viewerApplicationSummary identifies the viewer's own adoption request.
+type viewerApplicationSummary struct {
+	ID     string `json:"id" format:"uuid"`
+	Status string `json:"status" enum:"submitted,screening,more_information_requested,approved,rejected,withdrawn,completed,cancelled"`
+}
+
+// viewerApplication is a viewerApplicationSummary documented as nullable.
+type viewerApplication viewerApplicationSummary
+
+func (viewerApplication) Schema(r huma.Registry) *huma.Schema {
+	return nullableSchema[viewerApplicationSummary](r)
 }
 
 type animalImageResponse struct {

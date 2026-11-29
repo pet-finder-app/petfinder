@@ -497,7 +497,7 @@ func (s *Server) animalInterest(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, size, page := pagination(r)
 	result := interestResponse{People: []interestedPerson{}, Page: page}
-	err = s.pool.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM animal_preferences WHERE animal_id=$1 AND preference='liked'),(SELECT count(*) FROM adoption_applications WHERE animal_id=$1)", id).Scan(&result.LikeCount, &result.Applicants)
+	err = s.pool.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM animal_preferences WHERE animal_id=$1 AND preference='liked'),(SELECT count(DISTINCT adopter_id) FROM adoption_applications WHERE animal_id=$1)", id).Scan(&result.LikeCount, &result.Applicants)
 	if err != nil {
 		handleDBError(w, err)
 		return
