@@ -13,12 +13,6 @@ WHERE a.id = sqlc.arg(animal_id)
         AND o.verification_status = 'verified'
         AND o.deactivated_at IS NULL
   )
-  AND EXISTS (
-      SELECT 1 FROM animal_preferences p
-      WHERE p.user_id = sqlc.arg(adopter_id)
-        AND p.animal_id = a.id
-        AND p.preference = 'liked'
-  )
 RETURNING *;
 
 -- name: GetAdoptionApplicationByID :one
