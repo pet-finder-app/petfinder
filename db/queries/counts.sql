@@ -96,4 +96,6 @@ SELECT count(*)::int FROM animal_preferences p
 JOIN animals a ON a.id = p.animal_id
 WHERE p.user_id = sqlc.arg(user_id)
   AND p.preference = sqlc.arg(preference)
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  -- Archived animals left the platform; keeping them would show stale cards.
+  AND a.status <> 'archived';

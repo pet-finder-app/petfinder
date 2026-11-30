@@ -18,6 +18,8 @@ LEFT JOIN organizations o ON o.id = a.responsible_organization_id
 WHERE p.user_id = sqlc.arg(user_id)
   AND p.preference = sqlc.arg(preference)
   AND a.deleted_at IS NULL
+  -- Archived animals left the platform; keeping them would show stale cards.
+  AND a.status <> 'archived'
 ORDER BY p.updated_at DESC, a.id
 LIMIT sqlc.arg(page_size)::int OFFSET sqlc.arg(page_offset)::int;
 

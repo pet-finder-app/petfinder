@@ -29,7 +29,8 @@ func screeningAnswers(plan string) map[string]any {
 	}
 }
 
-
+// A request for more information reaches the adopter in the chat and in the
+// notification, the adopter can edit the screening again, and the
 // organization hears back.
 func TestMoreInformationRoundTrip(t *testing.T) {
 	s := newAdoptionSetup(t)
@@ -106,6 +107,7 @@ func TestRejectionClosesConversation(t *testing.T) {
 	}
 }
 
+// The approved adopter keeps access to the animal; others learn why it left
 // the listing instead of a bare "not found".
 func TestApprovedAdopterSeesAnimalInAdoption(t *testing.T) {
 	s := newAdoptionSetup(t)
@@ -132,6 +134,7 @@ func TestApprovedAdopterSeesAnimalInAdoption(t *testing.T) {
 	}
 }
 
+// A verified organization cannot send itself back to review by submitting
 // evidence again.
 func TestVerifiedOrganizationKeepsVerification(t *testing.T) {
 	owner := registerUser(t)
@@ -177,5 +180,27 @@ func TestOrganizationNotifiedOfFollowersAndReferrals(t *testing.T) {
 	}
 	if !kinds["follower"] || !kinds["animal_submission"] {
 		t.Fatalf("notifications = %+v", notifications.Items)
+	}
+}
+
+// Archiving an animal removes it from people's favorites.
+func TestArchivedAnimalLeavesFavorites(t *testing.T) {
+	s := newAdoptionSetup(t)
+	var archived animal
+	s.owner.do(http.MethodPost, "/v1/animals", animalRequest(s.org.ID, s.city), http.StatusCreated, &archived)
+	s.adopter.do(http.MethodPut, "/v1/animals/"+archived.ID+"/preference", map[string]any{"value": "liked"}, http.StatusOK, nil)
+	s.owner.do(http.MethodPost, "/v1/animals/"+archived.ID+"/archive", map[string]any{"reason": "Animal transferido"}, http.StatusOK, nil)
+	var favorites struct {
+		Items []struct{ ID string } `json:"items"`
+		Page  struct{ Total int }   `json:"page"`
+	}
+	s.adopter.do(http.MethodGet, "/v1/preferences?value=liked", nil, http.StatusOK, &favorites)
+	for _, item := range favorites.Items {
+		if item.ID == archived.ID {
+			t.Fatal("archived animal still in favorites")
+		}
+	}
+	if favorites.Page.Total != len(favorites.Items) {
+		t.Fatalf("total %d for %d items", favorites.Page.Total, len(favorites.Items))
 	}
 }

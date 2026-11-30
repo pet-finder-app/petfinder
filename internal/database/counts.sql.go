@@ -217,6 +217,8 @@ JOIN animals a ON a.id = p.animal_id
 WHERE p.user_id = $1
   AND p.preference = $2
   AND a.deleted_at IS NULL
+  -- Archived animals left the platform; keeping them would show stale cards.
+  AND a.status <> 'archived'
 `
 
 type CountPreferredAnimalsParams struct {
