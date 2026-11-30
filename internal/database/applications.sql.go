@@ -66,12 +66,6 @@ WHERE a.id = $3
         AND o.verification_status = 'verified'
         AND o.deactivated_at IS NULL
   )
-  AND EXISTS (
-      SELECT 1 FROM animal_preferences p
-      WHERE p.user_id = $1
-        AND p.animal_id = a.id
-        AND p.preference = 'liked'
-  )
 RETURNING id, animal_id, adopter_id, organization_id, status, applicant_message, decision_reason, decided_by, decided_at, withdrawn_at, completed_at, created_at, updated_at
 `
 

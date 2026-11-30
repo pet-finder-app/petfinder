@@ -17,6 +17,7 @@ type Problem struct {
 	Title  string            `json:"title"`
 	Status int               `json:"status"`
 	Detail string            `json:"detail,omitempty"`
+	Code   string            `json:"code,omitempty" doc:"Stable machine-readable reason, when clients need to tell problems with the same status apart."`
 	Errors map[string]string `json:"errors,omitempty"`
 }
 
@@ -30,6 +31,13 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeProblem(w http.ResponseWriter, status int, title, detail string, fields map[string]string) {
 	writeJSON(w, status, newProblem(status, title, detail, fields))
+}
+
+// writeCodedProblem is writeProblem with a machine-readable code.
+func writeCodedProblem(w http.ResponseWriter, status int, code, title, detail string) {
+	problem := newProblem(status, title, detail, nil)
+	problem.Code = code
+	writeJSON(w, status, problem)
 }
 
 func newProblem(status int, title, detail string, fields map[string]string) Problem {

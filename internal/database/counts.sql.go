@@ -145,19 +145,24 @@ func (q *Queries) CountMemberOrganizations(ctx context.Context, userID pgtype.UU
 
 const countOpenReports = `-- name: CountOpenReports :one
 SELECT count(*)::int FROM reports r
-WHERE r.status NOT IN ('resolved', 'dismissed')
-  AND ($1::uuid IS NULL OR r.organization_id = $1)
-  AND ($2::uuid IS NULL OR r.assigned_to = $2)
+WHERE CASE COALESCE($1::text, 'active')
+        WHEN 'active' THEN r.status NOT IN ('resolved', 'dismissed')
+        WHEN 'closed' THEN r.status IN ('resolved', 'dismissed')
+        ELSE r.status = $1::text
+      END
+  AND ($2::uuid IS NULL OR r.organization_id = $2)
+  AND ($3::uuid IS NULL OR r.assigned_to = $3)
 `
 
 type CountOpenReportsParams struct {
+	Status         *string     `db:"status" json:"status"`
 	OrganizationID pgtype.UUID `db:"organization_id" json:"organization_id"`
 	AssignedTo     pgtype.UUID `db:"assigned_to" json:"assigned_to"`
 }
 
 // ListOpenReports
 func (q *Queries) CountOpenReports(ctx context.Context, arg CountOpenReportsParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countOpenReports, arg.OrganizationID, arg.AssignedTo)
+	row := q.db.QueryRow(ctx, countOpenReports, arg.Status, arg.OrganizationID, arg.AssignedTo)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -212,6 +217,8 @@ JOIN animals a ON a.id = p.animal_id
 WHERE p.user_id = $1
   AND p.preference = $2
   AND a.deleted_at IS NULL
+  -- Archived animals left the platform; keeping them would show stale cards.
+  AND a.status <> 'archived'
 `
 
 type CountPreferredAnimalsParams struct {

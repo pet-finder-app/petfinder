@@ -62,7 +62,11 @@ WHERE verification_status = 'verified'
 -- name: CountOpenReports :one
 -- ListOpenReports
 SELECT count(*)::int FROM reports r
-WHERE r.status NOT IN ('resolved', 'dismissed')
+WHERE CASE COALESCE(sqlc.narg(status)::text, 'active')
+        WHEN 'active' THEN r.status NOT IN ('resolved', 'dismissed')
+        WHEN 'closed' THEN r.status IN ('resolved', 'dismissed')
+        ELSE r.status = sqlc.narg(status)::text
+      END
   AND (sqlc.narg(organization_id)::uuid IS NULL OR r.organization_id = sqlc.narg(organization_id))
   AND (sqlc.narg(assigned_to)::uuid IS NULL OR r.assigned_to = sqlc.narg(assigned_to));
 
@@ -92,4 +96,6 @@ SELECT count(*)::int FROM animal_preferences p
 JOIN animals a ON a.id = p.animal_id
 WHERE p.user_id = sqlc.arg(user_id)
   AND p.preference = sqlc.arg(preference)
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  -- Archived animals left the platform; keeping them would show stale cards.
+  AND a.status <> 'archived';

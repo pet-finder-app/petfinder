@@ -100,6 +100,10 @@ type verificationReviewItem struct {
 	Documents   []verificationDocument `json:"documents" doc:"Evidence documents in submission order, with their file details."`
 	Profile     json.RawMessage        `json:"profile"`
 }
+type reportStatusQuery struct {
+	Status string `json:"status,omitempty" enum:"active,closed,open,triaged,investigating,resolved,dismissed" default:"active" doc:"active (the default) lists reports still being handled; closed lists resolved and dismissed ones; any other value lists that status."`
+}
+
 type verificationStatusQuery struct {
 	Status string `json:"status,omitempty" enum:"submitted,under_review,approved,rejected" doc:"Omit to list every submission."`
 	Sort   string `json:"sort,omitempty" enum:"newest,oldest" default:"newest" doc:"Submission date order: newest first (the default) or oldest first."`

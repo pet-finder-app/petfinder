@@ -57,7 +57,8 @@ func TestPrivateSubmissionReview(t *testing.T) {
 	}
 }
 
-func TestApplicationRequiresLike(t *testing.T) {
+// Requesting an adoption does not depend on having favorited the animal.
+func TestApplicationDoesNotRequireLike(t *testing.T) {
 	owner, adopter := registerUser(t), registerUser(t)
 	city := "Cidade " + unique()
 	org := createOrganization(t, owner, city)
@@ -66,8 +67,6 @@ func TestApplicationRequiresLike(t *testing.T) {
 	owner.do(http.MethodPost, "/v1/animals", animalRequest(org.ID, city), http.StatusCreated, &a)
 
 	application := map[string]any{"animal_id": a.ID, "introduction": "Gostaria muito de adotar este animal."}
-	adopter.do(http.MethodPost, "/v1/applications", application, http.StatusNotFound, nil)
-	adopter.do(http.MethodPut, "/v1/animals/"+a.ID+"/preference", map[string]any{"value": "liked"}, http.StatusOK, nil)
 	adopter.do(http.MethodPost, "/v1/applications", application, http.StatusCreated, nil)
 	adopter.do(http.MethodPost, "/v1/applications", application, http.StatusConflict, nil)
 }

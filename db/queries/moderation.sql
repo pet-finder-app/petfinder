@@ -16,7 +16,11 @@ SELECT * FROM reports WHERE id = sqlc.arg(id);
 SELECT r.*, u.display_name AS reporter_name
 FROM reports r
 JOIN users u ON u.id = r.reporter_id
-WHERE r.status NOT IN ('resolved', 'dismissed')
+WHERE CASE COALESCE(sqlc.narg(status)::text, 'active')
+        WHEN 'active' THEN r.status NOT IN ('resolved', 'dismissed')
+        WHEN 'closed' THEN r.status IN ('resolved', 'dismissed')
+        ELSE r.status = sqlc.narg(status)::text
+      END
   AND (sqlc.narg(organization_id)::uuid IS NULL OR r.organization_id = sqlc.narg(organization_id))
   AND (sqlc.narg(assigned_to)::uuid IS NULL OR r.assigned_to = sqlc.narg(assigned_to))
 ORDER BY

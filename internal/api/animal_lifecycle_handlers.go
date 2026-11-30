@@ -266,12 +266,13 @@ func (s *Server) cancelApplication(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrConflict)
 		return
 	}
-	updated, err := q.SetApplicationStatus(r.Context(), database.SetApplicationStatusParams{ID: id, OrganizationID: app.OrganizationID, Status: "cancelled", Reason: &req.Reason, ActorID: actor})
-	if err != nil {
+	// History first: the notification trigger reads the reason from it.
+	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &app.Status, ToStatus: "cancelled", Reason: &req.Reason, ChangedBy: actor}); err != nil {
 		handleDBError(w, err)
 		return
 	}
-	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &app.Status, ToStatus: "cancelled", Reason: &req.Reason, ChangedBy: actor}); err != nil {
+	updated, err := q.SetApplicationStatus(r.Context(), database.SetApplicationStatusParams{ID: id, OrganizationID: app.OrganizationID, Status: "cancelled", Reason: &req.Reason, ActorID: actor})
+	if err != nil {
 		handleDBError(w, err)
 		return
 	}

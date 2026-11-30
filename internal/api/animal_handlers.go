@@ -194,8 +194,16 @@ func (s *Server) getAnimal(w http.ResponseWriter, r *http.Request) {
 			_, member := s.activeMember(r, animal.ResponsibleOrganizationID, actor)
 			allowed = allowed || member || hasRole(r, auth.RoleAdmin)
 		}
+		if !allowed && valid {
+			// People with a request for the animal keep seeing it, for example
+			// while their approved adoption is in progress.
+			if err = s.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM adoption_applications WHERE animal_id=$1 AND adopter_id=$2 AND status<>'withdrawn')`, id, actor).Scan(&allowed); err != nil {
+				handleDBError(w, err)
+				return
+			}
+		}
 		if !allowed {
-			writeServiceError(w, ErrNotFound)
+			writeUnlistedAnimal(w, animal)
 			return
 		}
 	}
@@ -225,6 +233,24 @@ func (s *Server) getAnimal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// unlistedAnimalProblems explain, without exposing the record, why a once
+// public animal can no longer be opened. Other states stay "not found".
+var unlistedAnimalProblems = map[string]struct{ code, detail string }{
+	string(domain.AnimalArchived):    {"animal_archived", "this animal was archived by the organization"},
+	string(domain.AnimalInAdoption):  {"animal_in_adoption", "this animal is in an adoption process"},
+	string(domain.AnimalAdopted):     {"animal_adopted", "this animal was adopted"},
+	string(domain.AnimalUnavailable): {"animal_unavailable", "this animal is not available for adoption"},
+	string(domain.AnimalUnderReview): {"animal_unavailable", "this animal is not available for adoption"},
+}
+
+func writeUnlistedAnimal(w http.ResponseWriter, animal database.Animal) {
+	if problem, ok := unlistedAnimalProblems[animal.Status]; ok && !animal.DeletedAt.Valid {
+		writeCodedProblem(w, http.StatusGone, problem.code, "Animal unavailable", problem.detail)
+		return
+	}
+	writeServiceError(w, ErrNotFound)
 }
 
 func (s *Server) animalWriteAllowed(r *http.Request, animal database.Animal, publish bool) bool {
@@ -418,9 +444,30 @@ func (s *Server) addAnimalImage(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusUnprocessableEntity, "Validation failed", "review the invalid fields", errs)
 		return
 	}
-	image, err := s.queries.AddAnimalImage(r.Context(), database.AddAnimalImageParams{AnimalID: animalID, StorageKey: request.URL, AltText: request.AltText, Position: request.Position})
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	defer rollbackTransaction(r.Context(), tx)
+	q := database.New(tx)
+	image, err := q.AddAnimalImage(r.Context(), database.AddAnimalImageParams{AnimalID: animalID, StorageKey: request.URL, AltText: request.AltText, Position: request.Position})
 	if err != nil {
 		handleDBError(w, err)
+		return
+	}
+	// Moderation exists for photos sent by people outside the organization.
+	// A member allowed to publish (or an admin) would only be approving their
+	// own upload, so the photo is approved and shown right away.
+	if s.animalWriteAllowed(r, animal, true) {
+		actor, _ := subjectUUID(r)
+		if image, err = q.ModerateAnimalImage(r.Context(), database.ModerateAnimalImageParams{ModerationStatus: "approved", ModeratedBy: actor, ID: image.ID, AnimalID: animalID}); err != nil {
+			handleDBError(w, err)
+			return
+		}
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, animalImageResponse{ID: uuidString(image.ID), URL: image.StorageKey, AltText: image.AltText, Position: image.Position, ModerationStatus: image.ModerationStatus, CreatedAt: timestamp(image.CreatedAt)})

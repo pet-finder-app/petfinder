@@ -233,10 +233,16 @@ func (s *Server) submitScreening(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrConflict)
 		return
 	}
+	// Answers are versioned: editing them (for example after the organization
+	// asks for more information) adds a new version instead of rewriting one
+	// that was already submitted or reviewed.
+	questions := []byte(`["housing","household","experience","care_plan","has_other_animals","accepts_follow_up"]`)
 	screening, err := q.GetLatestApplicationScreening(r.Context(), id)
-	if err == pgx.ErrNoRows {
-		questions := []byte(`["housing","household","experience","care_plan","has_other_animals","accepts_follow_up"]`)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		screening, err = q.CreateApplicationScreening(r.Context(), database.CreateApplicationScreeningParams{ApplicationID: id, Version: 1, Questions: questions, RequestedBy: actor})
+	case err == nil && screening.Status != "requested":
+		screening, err = q.CreateApplicationScreening(r.Context(), database.CreateApplicationScreeningParams{ApplicationID: id, Version: screening.Version + 1, Questions: questions, RequestedBy: actor})
 	}
 	if err != nil {
 		handleDBError(w, err)
@@ -248,6 +254,12 @@ func (s *Server) submitScreening(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if application.Status == string(domain.ApplicationPending) || application.Status == string(domain.ApplicationMoreInfo) {
+		// History first: the notification trigger reads the reason from it.
+		from, reason := application.Status, "Triagem respondida pelo adotante"
+		if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: string(domain.ApplicationScreening), Reason: &reason, ChangedBy: actor}); err != nil {
+			handleDBError(w, err)
+			return
+		}
 		_, err = q.SetApplicationStatus(r.Context(), database.SetApplicationStatusParams{Status: string(domain.ApplicationScreening), ActorID: actor, ID: id, OrganizationID: application.OrganizationID})
 		if err != nil {
 			handleDBError(w, err)
@@ -323,15 +335,29 @@ func (s *Server) decideApplication(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrConflict)
 		return
 	}
+	// History first: the notification trigger reads the reason from it.
+	from := application.Status
+	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: to, Reason: &reason, ChangedBy: actor}); err != nil {
+		handleDBError(w, err)
+		return
+	}
 	updated, err := q.SetApplicationStatus(r.Context(), database.SetApplicationStatusParams{Status: to, Reason: &reason, ActorID: actor, ID: id, OrganizationID: application.OrganizationID})
 	if err != nil {
 		handleDBError(w, err)
 		return
 	}
-	from := application.Status
-	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: to, Reason: &reason, ChangedBy: actor}); err != nil {
+	// The decision and its message also go to the adopter's conversation, so
+	// they can answer there; a rejection then closes it.
+	posted, err := postDecisionMessage(r, q, id, actor, decisionMessage(to, reason))
+	if err != nil {
 		handleDBError(w, err)
 		return
+	}
+	if to == string(domain.ApplicationRejected) {
+		if err = q.CloseWithdrawnApplicationConversations(r.Context(), database.CloseWithdrawnApplicationConversationsParams{ApplicationID: id, ActorID: actor}); err != nil {
+			handleDBError(w, err)
+			return
+		}
 	}
 	if to == string(domain.ApplicationAccepted) {
 		if _, err = q.SetAnimalStatus(r.Context(), database.SetAnimalStatusParams{Status: string(domain.AnimalInAdoption), Reason: &reason, ID: application.AnimalID, OrganizationID: application.OrganizationID}); err != nil {
@@ -343,7 +369,42 @@ func (s *Server) decideApplication(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
+	for i := range posted {
+		s.chat.publish(posted[i].ConversationID, chatEvent{Type: chatMessageCreated, Message: &posted[i]}, nil)
+	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+var decisionMessagePrefixes = map[string]string{
+	string(domain.ApplicationAccepted): "Pedido de adoção aprovado.",
+	string(domain.ApplicationRejected): "Pedido de adoção recusado.",
+	string(domain.ApplicationMoreInfo): "Precisamos de mais informações para continuar o pedido. Responda por aqui ou edite a triagem no pedido.",
+}
+
+// decisionMessage is the chat message that announces a decision.
+func decisionMessage(status, reason string) string {
+	return decisionMessagePrefixes[status] + "\n\n" + reason
+}
+
+// postDecisionMessage adds body, from the deciding member, to the open
+// adopter conversations of an application and returns the stored messages.
+func postDecisionMessage(r *http.Request, q *database.Queries, applicationID, actor pgtype.UUID, body string) ([]database.Message, error) {
+	conversations, err := q.ListApplicationConversations(r.Context(), applicationID)
+	if err != nil {
+		return nil, err
+	}
+	posted := []database.Message{}
+	for _, conversation := range conversations {
+		if conversation.Kind != string(domain.ConversationAdopter) || conversation.Status != "open" {
+			continue
+		}
+		message, err := q.CreateMessage(r.Context(), database.CreateMessageParams{ConversationID: conversation.ID, SenderID: actor, Body: body})
+		if err != nil {
+			return nil, err
+		}
+		posted = append(posted, message)
+	}
+	return posted, nil
 }
 
 func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {

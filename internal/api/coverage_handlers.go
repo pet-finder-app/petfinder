@@ -193,17 +193,19 @@ func (s *Server) withdrawApplication(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err)
 		return
 	}
+	// History first: the notification trigger reads the reason from it. The
+	// transaction rolls it back if the withdrawal is refused.
+	from := application.Status
+	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: string(domain.ApplicationWithdrawn), Reason: &reason, ChangedBy: actor}); err != nil {
+		handleDBError(w, err)
+		return
+	}
 	updated, err := q.WithdrawApplication(r.Context(), database.WithdrawApplicationParams{ID: id, AdopterID: actor})
 	if err == pgx.ErrNoRows {
 		writeServiceError(w, ErrConflict)
 		return
 	}
 	if err != nil {
-		handleDBError(w, err)
-		return
-	}
-	from := application.Status
-	if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: string(domain.ApplicationWithdrawn), Reason: &reason, ChangedBy: actor}); err != nil {
 		handleDBError(w, err)
 		return
 	}
