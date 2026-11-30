@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -125,14 +124,7 @@ func (s *Server) issueChatTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 func chatSocketURL(r *http.Request, id string) string {
-	base := strings.TrimRight(os.Getenv("PUBLIC_API_URL"), "/")
-	if base == "" {
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		base = scheme + "://" + r.Host
-	}
+	base := publicBaseURL(r)
 	base = strings.Replace(strings.Replace(base, "https://", "wss://", 1), "http://", "ws://", 1)
 	return base + "/v1/conversations/" + id + "/ws"
 }

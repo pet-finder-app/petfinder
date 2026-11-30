@@ -32,15 +32,22 @@ func registerMediaRoutes(s *Server, reg *routeRegistry) {
 	registerRoute[noBody, noBody](reg, "GET", "/v1/media/{mediaId}", "downloadMedia", "Download authorized media bytes", "Media", 200, s.optionalAuth(s.downloadMedia), bearerAuth(true), binaryDownloadContract)
 }
 func mediaURL(r *http.Request, id string) string {
-	base := strings.TrimRight(os.Getenv("PUBLIC_API_URL"), "/")
-	if base == "" {
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		base = scheme + "://" + r.Host
+	return publicBaseURL(r) + "/v1/media/" + id
+}
+
+// publicBaseURL is the API origin browsers reach. PUBLIC_API_URL wins; otherwise
+// the request decides, trusting X-Forwarded-Proto because TLS usually ends at a
+// reverse proxy, which would otherwise make every link plain http (and the chat
+// socket ws://, which HTTPS pages may not open).
+func publicBaseURL(r *http.Request) string {
+	if base := strings.TrimRight(os.Getenv("PUBLIC_API_URL"), "/"); base != "" {
+		return base
 	}
-	return base + "/v1/media/" + id
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 func (s *Server) initiateUpload(w http.ResponseWriter, r *http.Request) {
 	var req uploadRequest
