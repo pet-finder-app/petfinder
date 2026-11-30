@@ -1,0 +1,107 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type qaMessage struct {
+	SenderID string `json:"sender_id"`
+	Body     string `json:"body"`
+}
+
+func conversationMessages(t *testing.T, u user, conversationID string) []qaMessage {
+	t.Helper()
+	var page struct {
+		Items []qaMessage `json:"items"`
+	}
+	u.do(http.MethodGet, "/v1/conversations/"+conversationID+"/messages", nil, http.StatusOK, &page)
+	return page.Items
+}
+
+func screeningAnswers(plan string) map[string]any {
+	return map[string]any{
+		"housing": "Casa com quintal", "household": "Duas pessoas adultas", "experience": "Já tive cães",
+		"care_plan": plan, "has_other_animals": false, "accepts_follow_up": true,
+	}
+}
+
+
+// organization hears back.
+func TestMoreInformationRoundTrip(t *testing.T) {
+	s := newAdoptionSetup(t)
+	app := "/v1/applications/" + s.applicationID
+	s.adopter.do(http.MethodPut, app+"/screening", screeningAnswers("Passeios diários e veterinário anual."), http.StatusOK, nil)
+	reason := "Conte como é a rotina de passeios"
+	s.owner.do(http.MethodPost, app+"/decision", map[string]any{"decision": "needs_information", "reason": reason}, http.StatusOK, nil)
+
+	messages := conversationMessages(t, s.adopter, s.conversationID)
+	if len(messages) == 0 || !strings.Contains(messages[0].Body, reason) || messages[0].SenderID != s.owner.User.ID {
+		t.Fatalf("decision message missing from chat: %+v", messages)
+	}
+	var notifications struct {
+		Items []struct {
+			Event string `json:"event"`
+			Body  string `json:"body"`
+		} `json:"items"`
+	}
+	s.adopter.do(http.MethodGet, "/v1/notifications?page_size=100", nil, http.StatusOK, &notifications)
+	found := false
+	for _, n := range notifications.Items {
+		found = found || (n.Event == "more_information_requested" && strings.Contains(n.Body, reason))
+	}
+	if !found {
+		t.Fatalf("more-information notification lacks the reason: %+v", notifications.Items)
+	}
+
+	var screening struct {
+		Version int `json:"version"`
+	}
+	s.adopter.do(http.MethodPut, app+"/screening", screeningAnswers("Passeios de manhã e à noite, todos os dias."), http.StatusOK, &screening)
+	if screening.Version != 2 {
+		t.Fatalf("edited screening version = %d", screening.Version)
+	}
+	var detail struct {
+		Application struct{ Status string } `json:"application"`
+		History     []struct {
+			ToStatus string `json:"to_status"`
+		} `json:"history"`
+	}
+	s.owner.do(http.MethodGet, app, nil, http.StatusOK, &detail)
+	if detail.Application.Status != "screening" || detail.History[0].ToStatus != "screening" {
+		t.Fatalf("answering did not return the request to screening: %+v", detail)
+	}
+	var orgNotifications struct {
+		Items []struct {
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	s.owner.do(http.MethodGet, "/v1/notifications?page_size=100", nil, http.StatusOK, &orgNotifications)
+	if len(orgNotifications.Items) == 0 || orgNotifications.Items[0].Title != "Informações recebidas" {
+		t.Fatalf("organization not told about the answer: %+v", orgNotifications.Items)
+	}
+	// Editing once more keeps working.
+	s.adopter.do(http.MethodPut, app+"/screening", screeningAnswers("Passeios e brincadeiras todos os dias."), http.StatusOK, nil)
+}
+
+// Rejection posts the reason and closes the conversation for both sides.
+func TestRejectionClosesConversation(t *testing.T) {
+	s := newAdoptionSetup(t)
+	s.owner.do(http.MethodPost, "/v1/applications/"+s.applicationID+"/decision", map[string]any{"decision": "rejected", "reason": "Perfil incompatível"}, http.StatusOK, nil)
+	if messages := conversationMessages(t, s.adopter, s.conversationID); len(messages) == 0 || !strings.Contains(messages[0].Body, "Perfil incompatível") {
+		t.Fatalf("rejection message missing: %+v", messages)
+	}
+	path := "/v1/conversations/" + s.conversationID + "/messages"
+	s.adopter.do(http.MethodPost, path, map[string]any{"body": "Posso tentar de novo?"}, http.StatusForbidden, nil)
+	s.owner.do(http.MethodPost, path, map[string]any{"body": "Obrigado pelo interesse"}, http.StatusForbidden, nil)
+	var detail struct {
+		Conversations []struct{ Status string } `json:"conversations"`
+	}
+	s.adopter.do(http.MethodGet, "/v1/applications/"+s.applicationID, nil, http.StatusOK, &detail)
+	if len(detail.Conversations) != 1 || detail.Conversations[0].Status != "closed" {
+		t.Fatalf("conversation after rejection: %+v", detail.Conversations)
+	}
+}
