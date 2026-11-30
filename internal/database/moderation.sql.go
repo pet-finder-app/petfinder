@@ -146,17 +146,22 @@ const listOpenReports = `-- name: ListOpenReports :many
 SELECT r.id, r.reporter_id, r.organization_id, r.animal_id, r.application_id, r.conversation_id, r.message_id, r.category, r.description, r.status, r.priority, r.assigned_to, r.resolution, r.resolved_by, r.resolved_at, r.created_at, r.updated_at, r.post_id, u.display_name AS reporter_name
 FROM reports r
 JOIN users u ON u.id = r.reporter_id
-WHERE r.status NOT IN ('resolved', 'dismissed')
-  AND ($1::uuid IS NULL OR r.organization_id = $1)
-  AND ($2::uuid IS NULL OR r.assigned_to = $2)
+WHERE CASE COALESCE($1::text, 'active')
+        WHEN 'active' THEN r.status NOT IN ('resolved', 'dismissed')
+        WHEN 'closed' THEN r.status IN ('resolved', 'dismissed')
+        ELSE r.status = $1::text
+      END
+  AND ($2::uuid IS NULL OR r.organization_id = $2)
+  AND ($3::uuid IS NULL OR r.assigned_to = $3)
 ORDER BY
     CASE r.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
     r.created_at,
     r.id
-LIMIT $4::int OFFSET $3::int
+LIMIT $5::int OFFSET $4::int
 `
 
 type ListOpenReportsParams struct {
+	Status         *string     `db:"status" json:"status"`
 	OrganizationID pgtype.UUID `db:"organization_id" json:"organization_id"`
 	AssignedTo     pgtype.UUID `db:"assigned_to" json:"assigned_to"`
 	PageOffset     int32       `db:"page_offset" json:"page_offset"`
@@ -187,6 +192,7 @@ type ListOpenReportsRow struct {
 
 func (q *Queries) ListOpenReports(ctx context.Context, arg ListOpenReportsParams) ([]ListOpenReportsRow, error) {
 	rows, err := q.db.Query(ctx, listOpenReports,
+		arg.Status,
 		arg.OrganizationID,
 		arg.AssignedTo,
 		arg.PageOffset,

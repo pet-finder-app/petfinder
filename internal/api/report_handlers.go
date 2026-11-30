@@ -77,12 +77,21 @@ func (s *Server) listReports(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrForbidden)
 		return
 	}
-	items, err := s.queries.ListOpenReports(r.Context(), database.ListOpenReportsParams{OrganizationID: orgID, PageOffset: offset, PageSize: size})
+	var status *string
+	switch value := strings.TrimSpace(r.URL.Query().Get("status")); value {
+	case "":
+	case "active", "closed", "open", "triaged", "investigating", "resolved", "dismissed":
+		status = &value
+	default:
+		writeProblem(w, http.StatusUnprocessableEntity, "Validation failed", "invalid status filter", nil)
+		return
+	}
+	items, err := s.queries.ListOpenReports(r.Context(), database.ListOpenReportsParams{OrganizationID: orgID, Status: status, PageOffset: offset, PageSize: size})
 	if err != nil {
 		handleDBError(w, err)
 		return
 	}
-	total, err := s.queries.CountOpenReports(r.Context(), database.CountOpenReportsParams{OrganizationID: orgID})
+	total, err := s.queries.CountOpenReports(r.Context(), database.CountOpenReportsParams{OrganizationID: orgID, Status: status})
 	if err != nil {
 		handleDBError(w, err)
 		return

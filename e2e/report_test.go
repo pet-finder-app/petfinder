@@ -48,6 +48,17 @@ func TestReportModeration(t *testing.T) {
 	if containsReport(queue.Items, created.ID) {
 		t.Fatalf("resolved report %s still in the open queue", created.ID)
 	}
+	for _, filter := range []string{"closed", "resolved"} {
+		admin.do(http.MethodGet, "/v1/reports?page_size=100&status="+filter, nil, http.StatusOK, &queue)
+		if !containsReport(queue.Items, created.ID) {
+			t.Fatalf("resolved report %s missing from the %s history", created.ID, filter)
+		}
+	}
+	admin.do(http.MethodGet, "/v1/reports?status=open", nil, http.StatusOK, &queue)
+	if containsReport(queue.Items, created.ID) {
+		t.Fatalf("resolved report %s listed as open", created.ID)
+	}
+	admin.do(http.MethodGet, "/v1/reports?status=bogus", nil, http.StatusUnprocessableEntity, nil)
 }
 
 func containsReport(items []report, id string) bool {
