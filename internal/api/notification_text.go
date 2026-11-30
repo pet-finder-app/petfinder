@@ -159,6 +159,9 @@ func renderApplication(n notificationContext) notificationText {
 		case "submitted":
 			return notificationText{"Novo pedido de adoção", adopter + " quer adotar " + animal + "."}
 		case "screening":
+			if d.PreviousStatus != nil && *d.PreviousStatus == "more_information_requested" {
+				return notificationText{"Informações recebidas", adopter + " respondeu às informações pedidas sobre o pedido para adotar " + animal + "."}
+			}
 			return notificationText{"Pedido em análise", "O pedido de " + adopter + " para adotar " + animal + " está em análise."}
 		case "more_information_requested":
 			return notificationText{"Informações solicitadas", "Foram pedidas mais informações a " + adopter + " sobre o pedido para adotar " + animal + "."}

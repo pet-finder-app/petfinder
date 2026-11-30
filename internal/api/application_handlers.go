@@ -233,10 +233,16 @@ func (s *Server) submitScreening(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, ErrConflict)
 		return
 	}
+	// Answers are versioned: editing them (for example after the organization
+	// asks for more information) adds a new version instead of rewriting one
+	// that was already submitted or reviewed.
+	questions := []byte(`["housing","household","experience","care_plan","has_other_animals","accepts_follow_up"]`)
 	screening, err := q.GetLatestApplicationScreening(r.Context(), id)
-	if err == pgx.ErrNoRows {
-		questions := []byte(`["housing","household","experience","care_plan","has_other_animals","accepts_follow_up"]`)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		screening, err = q.CreateApplicationScreening(r.Context(), database.CreateApplicationScreeningParams{ApplicationID: id, Version: 1, Questions: questions, RequestedBy: actor})
+	case err == nil && screening.Status != "requested":
+		screening, err = q.CreateApplicationScreening(r.Context(), database.CreateApplicationScreeningParams{ApplicationID: id, Version: screening.Version + 1, Questions: questions, RequestedBy: actor})
 	}
 	if err != nil {
 		handleDBError(w, err)
@@ -248,6 +254,12 @@ func (s *Server) submitScreening(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if application.Status == string(domain.ApplicationPending) || application.Status == string(domain.ApplicationMoreInfo) {
+		// History first: the notification trigger reads the reason from it.
+		from, reason := application.Status, "Triagem respondida pelo adotante"
+		if _, err = q.AddApplicationStatusHistory(r.Context(), database.AddApplicationStatusHistoryParams{ApplicationID: id, FromStatus: &from, ToStatus: string(domain.ApplicationScreening), Reason: &reason, ChangedBy: actor}); err != nil {
+			handleDBError(w, err)
+			return
+		}
 		_, err = q.SetApplicationStatus(r.Context(), database.SetApplicationStatusParams{Status: string(domain.ApplicationScreening), ActorID: actor, ID: id, OrganizationID: application.OrganizationID})
 		if err != nil {
 			handleDBError(w, err)
