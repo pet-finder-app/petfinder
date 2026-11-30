@@ -131,3 +131,22 @@ func TestApprovedAdopterSeesAnimalInAdoption(t *testing.T) {
 		t.Fatalf("archived code = %q", problem.Code)
 	}
 }
+
+// evidence again.
+func TestVerifiedOrganizationKeepsVerification(t *testing.T) {
+	owner := registerUser(t)
+	org := createOrganization(t, owner, "Cidade "+unique())
+	verifyOrganization(t, registerAdmin(t), org.ID)
+	var problem struct {
+		Code string `json:"code"`
+	}
+	owner.do(http.MethodPost, "/v1/organizations/"+org.ID+"/verification-submissions", map[string]any{"documents": []string{"https://example.com/registro.pdf"}}, http.StatusConflict, &problem)
+	if problem.Code != "already_verified" {
+		t.Fatalf("code = %q", problem.Code)
+	}
+	var current organization
+	owner.do(http.MethodGet, "/v1/organizations/"+org.ID, nil, http.StatusOK, &current)
+	if current.VerificationStatus != "verified" {
+		t.Fatalf("status = %q", current.VerificationStatus)
+	}
+}

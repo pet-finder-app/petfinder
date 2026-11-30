@@ -143,6 +143,18 @@ func (s *Server) submitVerification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackTransaction(r.Context(), tx)
+	// Evidence is only reviewed while verification is missing: submitting it
+	// again would send a verified account or organization back to review.
+	// Identity changes that need a new review already reset the status.
+	var verified bool
+	if err = tx.QueryRow(r.Context(), `SELECT COALESCE((SELECT personal_verification_status='verified' FROM users WHERE id=$1 FOR UPDATE),(SELECT verification_status='verified' FROM organizations WHERE id=$2 FOR UPDATE),false)`, user, org).Scan(&verified); err != nil {
+		handleDBError(w, err)
+		return
+	}
+	if verified {
+		writeCodedProblem(w, http.StatusConflict, "already_verified", "Already verified", "verification is already approved; new evidence is requested only after identity changes")
+		return
+	}
 	var v verificationRecord
 	err = tx.QueryRow(r.Context(), `INSERT INTO verification_submissions(user_id,organization_id,evidence,submitted_by,target_snapshot) VALUES($1,$2,$3,$4,COALESCE((SELECT personal_profile FROM users WHERE id=$1),(SELECT jsonb_build_object('display_name',display_name,'pix_key',(SELECT pix_key FROM organization_payment_details WHERE organization_id=organizations.id),'public_profile',public_profile,'private_profile',private_profile,'legal_name',legal_name,'registration_number',registration_number) FROM organizations WHERE id=$2))) RETURNING id::text,evidence,status,reason,submitted_by::text,reviewed_by::text,created_at,reviewed_at`, user, org, optionalJSON(&request), actor).Scan(&v.ID, &v.Evidence, &v.Status, &v.Reason, &v.SubmittedBy, &v.ReviewedBy, &v.CreatedAt, &v.ReviewedAt)
 	if err != nil {
