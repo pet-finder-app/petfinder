@@ -444,9 +444,30 @@ func (s *Server) addAnimalImage(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusUnprocessableEntity, "Validation failed", "review the invalid fields", errs)
 		return
 	}
-	image, err := s.queries.AddAnimalImage(r.Context(), database.AddAnimalImageParams{AnimalID: animalID, StorageKey: request.URL, AltText: request.AltText, Position: request.Position})
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	defer rollbackTransaction(r.Context(), tx)
+	q := database.New(tx)
+	image, err := q.AddAnimalImage(r.Context(), database.AddAnimalImageParams{AnimalID: animalID, StorageKey: request.URL, AltText: request.AltText, Position: request.Position})
 	if err != nil {
 		handleDBError(w, err)
+		return
+	}
+	// Moderation exists for photos sent by people outside the organization.
+	// A member allowed to publish (or an admin) would only be approving their
+	// own upload, so the photo is approved and shown right away.
+	if s.animalWriteAllowed(r, animal, true) {
+		actor, _ := subjectUUID(r)
+		if image, err = q.ModerateAnimalImage(r.Context(), database.ModerateAnimalImageParams{ModerationStatus: "approved", ModeratedBy: actor, ID: image.ID, AnimalID: animalID}); err != nil {
+			handleDBError(w, err)
+			return
+		}
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, animalImageResponse{ID: uuidString(image.ID), URL: image.StorageKey, AltText: image.AltText, Position: image.Position, ModerationStatus: image.ModerationStatus, CreatedAt: timestamp(image.CreatedAt)})

@@ -171,31 +171,53 @@ func TestMessageCursorWithEqualTimestamps(t *testing.T) {
 	s.adopter.do("GET", path+"?before="+message.Message.ID, nil, 422, nil)
 }
 
+// Photos from organization publishers are approved at once; photos sent by
+// the person who submitted an animal wait for the organization.
 func TestAnimalImageModeration(t *testing.T) {
-	s := newAdoptionSetup(t)
-	stranger := registerUser(t)
-	path := "/v1/animals/" + s.animal.ID
-	var image struct{ ID string }
-	s.owner.do("POST", path+"/images", map[string]any{"url": "https://example.com/" + unique() + ".jpg"}, 201, &image)
-	var detail struct {
+	owner, advertiser, stranger, anonymous := registerUser(t), registerUser(t), registerUser(t), client{t: t}
+	city := "Cidade " + unique()
+	org := createOrganization(t, owner, city)
+	verifyOrganization(t, registerAdmin(t), org.ID)
+	type detail struct {
 		Images []struct{ ID string } `json:"images"`
 	}
-	anonymous := client{t: t}
-	anonymous.do("GET", path, nil, 200, &detail)
-	if len(detail.Images) != 0 {
+	var own animal
+	owner.do("POST", "/v1/animals", animalRequest(org.ID, city), 201, &own)
+	var ownImage struct {
+		ModerationStatus string `json:"moderation_status"`
+	}
+	owner.do("POST", "/v1/animals/"+own.ID+"/images", map[string]any{"url": "https://example.com/" + unique() + ".jpg"}, 201, &ownImage)
+	if ownImage.ModerationStatus != "approved" {
+		t.Fatalf("publisher image status = %q", ownImage.ModerationStatus)
+	}
+	var shown detail
+	anonymous.do("GET", "/v1/animals/"+own.ID, nil, 200, &shown)
+	if len(shown.Images) != 1 {
+		t.Fatal("publisher image not shown")
+	}
+
+	var submitted animal
+	advertiser.do("POST", "/v1/animals", animalRequest(org.ID, city), 201, &submitted)
+	path := "/v1/animals/" + submitted.ID
+	var image struct{ ID string }
+	advertiser.do("POST", path+"/images", map[string]any{"url": "https://example.com/" + unique() + ".jpg"}, 201, &image)
+	owner.do("PATCH", path+"/status", map[string]any{"status": "available", "reason": "cadastro revisado"}, 200, nil)
+	var d detail
+	anonymous.do("GET", path, nil, 200, &d)
+	if len(d.Images) != 0 {
 		t.Fatal("pending image publicly visible")
 	}
 	moderation := path + "/images/" + image.ID + "/moderation"
 	stranger.do("POST", moderation, map[string]any{"decision": "approved"}, 403, nil)
-	s.owner.do("POST", moderation, map[string]any{"decision": "invalid"}, 422, nil)
-	s.owner.do("POST", moderation, map[string]any{"decision": "approved"}, 200, nil)
-	anonymous.do("GET", path, nil, 200, &detail)
-	if len(detail.Images) != 1 {
+	owner.do("POST", moderation, map[string]any{"decision": "invalid"}, 422, nil)
+	owner.do("POST", moderation, map[string]any{"decision": "approved"}, 200, nil)
+	anonymous.do("GET", path, nil, 200, &d)
+	if len(d.Images) != 1 {
 		t.Fatal("approved image missing")
 	}
-	s.owner.do("POST", moderation, map[string]any{"decision": "rejected"}, 200, nil)
-	anonymous.do("GET", path, nil, 200, &detail)
-	if len(detail.Images) != 0 {
+	owner.do("POST", moderation, map[string]any{"decision": "rejected"}, 200, nil)
+	anonymous.do("GET", path, nil, 200, &d)
+	if len(d.Images) != 0 {
 		t.Fatal("rejected image publicly visible")
 	}
 }
