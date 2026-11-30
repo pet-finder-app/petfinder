@@ -105,3 +105,29 @@ func TestRejectionClosesConversation(t *testing.T) {
 		t.Fatalf("conversation after rejection: %+v", detail.Conversations)
 	}
 }
+
+// the listing instead of a bare "not found".
+func TestApprovedAdopterSeesAnimalInAdoption(t *testing.T) {
+	s := newAdoptionSetup(t)
+	s.owner.do(http.MethodPost, "/v1/applications/"+s.applicationID+"/decision", map[string]any{"decision": "approved", "reason": "Perfil adequado"}, http.StatusOK, nil)
+	var a struct{ Animal animal }
+	s.adopter.do(http.MethodGet, "/v1/animals/"+s.animal.ID, nil, http.StatusOK, &a)
+	if a.Animal.Status != "adoption_in_progress" {
+		t.Fatalf("status = %q", a.Animal.Status)
+	}
+	var problem struct {
+		Code string `json:"code"`
+	}
+	registerUser(t).do(http.MethodGet, "/v1/animals/"+s.animal.ID, nil, http.StatusGone, &problem)
+	if problem.Code != "animal_in_adoption" {
+		t.Fatalf("code = %q", problem.Code)
+	}
+
+	var archived animal
+	s.owner.do(http.MethodPost, "/v1/animals", animalRequest(s.org.ID, s.city), http.StatusCreated, &archived)
+	s.owner.do(http.MethodPost, "/v1/animals/"+archived.ID+"/archive", map[string]any{"reason": "Animal transferido"}, http.StatusOK, nil)
+	client{t: t}.do(http.MethodGet, "/v1/animals/"+archived.ID, nil, http.StatusGone, &problem)
+	if problem.Code != "animal_archived" {
+		t.Fatalf("archived code = %q", problem.Code)
+	}
+}
