@@ -150,3 +150,32 @@ func TestVerifiedOrganizationKeepsVerification(t *testing.T) {
 		t.Fatalf("status = %q", current.VerificationStatus)
 	}
 }
+
+// Members hear about new followers and referred animals.
+func TestOrganizationNotifiedOfFollowersAndReferrals(t *testing.T) {
+	owner, person := registerUser(t), registerUser(t)
+	city := "Cidade " + unique()
+	org := createOrganization(t, owner, city)
+	verifyOrganization(t, registerAdmin(t), org.ID)
+	person.do(http.MethodPut, "/v1/organizations/"+org.ID+"/follow", nil, http.StatusNoContent, nil)
+	var referred animal
+	person.do(http.MethodPost, "/v1/animals", animalRequest(org.ID, city), http.StatusCreated, &referred)
+	var notifications struct {
+		Items []struct {
+			Kind      string `json:"kind"`
+			SubjectID string `json:"subject_id"`
+			Title     string `json:"title"`
+		} `json:"items"`
+	}
+	owner.do(http.MethodGet, "/v1/notifications?audience=organization&organization_id="+org.ID, nil, http.StatusOK, &notifications)
+	kinds := map[string]bool{}
+	for _, n := range notifications.Items {
+		kinds[n.Kind] = true
+		if n.Kind == "animal_submission" && n.SubjectID != referred.ID {
+			t.Fatalf("referral subject = %s", n.SubjectID)
+		}
+	}
+	if !kinds["follower"] || !kinds["animal_submission"] {
+		t.Fatalf("notifications = %+v", notifications.Items)
+	}
+}

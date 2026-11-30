@@ -105,7 +105,7 @@ func (d notificationData) details() notificationDetails {
 
 type notificationResponse struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind" doc:"application, post, appointment, surrender, donation, followup, followup_due or verification; more kinds may be added."`
+	Kind      string `json:"kind" doc:"application, post, appointment, surrender, donation, followup, followup_due, verification, follower or animal_submission; more kinds may be added."`
 	SubjectID string `json:"subject_id"`
 	// Event is what happened, usually the subject's new status ("approved",
 	// "cancelled"), or "rescheduled", "due" and "published".

@@ -47,14 +47,16 @@ var appointmentKindLabels = map[string]string{
 
 // Fallback titles for events this renderer does not know yet.
 var notificationKindTitles = map[string]string{
-	"application":  "Atualização em um pedido de adoção",
-	"post":         "Nova publicação",
-	"appointment":  "Atualização em um agendamento",
-	"surrender":    "Atualização em uma solicitação de entrega",
-	"donation":     "Atualização em uma doação",
-	"followup":     "Atualização no acompanhamento pós-adoção",
-	"followup_due": "Relato de acompanhamento pendente",
-	"verification": "Atualização na verificação",
+	"application":       "Atualização em um pedido de adoção",
+	"post":              "Nova publicação",
+	"appointment":       "Atualização em um agendamento",
+	"surrender":         "Atualização em uma solicitação de entrega",
+	"donation":          "Atualização em uma doação",
+	"followup":          "Atualização no acompanhamento pós-adoção",
+	"followup_due":      "Relato de acompanhamento pendente",
+	"verification":      "Atualização na verificação",
+	"follower":          "Novo seguidor",
+	"animal_submission": "Animal encaminhado para análise",
 }
 
 // defaultTimezone formats dates that carry no timezone of their own.
@@ -144,6 +146,10 @@ func renderNotification(n notificationContext) notificationText {
 		text = notificationText{"Nova publicação de " + org, orDefault(n.Data.Excerpt, "Veja a nova publicação.")}
 	case "verification":
 		text = renderVerification(n)
+	case "follower":
+		text = notificationText{"Novo seguidor", orDefault(n.Data.RequesterName, "Uma pessoa") + " começou a seguir " + orDefault(n.OrganizationName, "a ONG") + "."}
+	case "animal_submission":
+		text = notificationText{"Animal encaminhado para análise", orDefault(n.Data.RequesterName, "Uma pessoa") + " encaminhou " + orDefault(n.Data.AnimalName, "um animal") + " para " + orDefault(n.OrganizationName, "a ONG") + " avaliar."}
 	}
 	if text.Title == "" {
 		text.Title = orDefault(notificationKindTitles[n.Kind], "Nova notificação")
