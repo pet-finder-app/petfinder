@@ -170,7 +170,7 @@ func renderApplication(n notificationContext) notificationText {
 			}
 			return notificationText{"Pedido em análise", "O pedido de " + adopter + " para adotar " + animal + " está em análise."}
 		case "more_information_requested":
-			return notificationText{"Informações solicitadas", "Foram pedidas mais informações a " + adopter + " sobre o pedido para adotar " + animal + "."}
+			return notificationText{"Informações solicitadas", withNote("Foram pedidas mais informações a "+adopter+" sobre o pedido para adotar "+animal+".", "Mensagem da ONG", d.Reason)}
 		case "approved":
 			return notificationText{"Pedido aprovado", "O pedido de " + adopter + " para adotar " + animal + " foi aprovado."}
 		case "rejected":
@@ -315,7 +315,7 @@ func renderSurrender(n notificationContext) notificationText {
 			}
 			return notificationText{"Nova solicitação de " + kind, requester + " quer " + verb + " " + animal + "."}
 		case "needs_information":
-			return notificationText{"Informações solicitadas", "Foram pedidas mais informações a " + requester + " sobre a " + kind + " de " + animal + "."}
+			return notificationText{"Informações solicitadas", withNote("Foram pedidas mais informações a "+requester+" sobre a "+kind+" de "+animal+".", "Mensagem da ONG", d.Reason)}
 		case "accepted":
 			return notificationText{"Solicitação aceita", "A " + kind + " de " + animal + " por " + requester + " foi aceita."}
 		case "rejected":
