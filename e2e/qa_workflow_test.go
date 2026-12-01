@@ -57,6 +57,14 @@ func TestMoreInformationRoundTrip(t *testing.T) {
 	if !found {
 		t.Fatalf("more-information notification lacks the reason: %+v", notifications.Items)
 	}
+	s.owner.do(http.MethodGet, "/v1/notifications?audience=organization&page_size=100", nil, http.StatusOK, &notifications)
+	found = false
+	for _, n := range notifications.Items {
+		found = found || (n.Event == "more_information_requested" && strings.Contains(n.Body, reason))
+	}
+	if !found {
+		t.Fatalf("organization more-information notification lacks the reason: %+v", notifications.Items)
+	}
 
 	var screening struct {
 		Version int `json:"version"`
